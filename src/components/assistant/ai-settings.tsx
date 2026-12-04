@@ -3,19 +3,18 @@
 import {
   Brain,
   Check,
+  Cloud,
   Download,
   HardDrive,
   Loader2,
-  PlugZap,
   Trash2,
   TriangleAlert,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { Segmented } from "@/components/ui/segmented";
@@ -23,27 +22,18 @@ import { Switch } from "@/components/ui/switch";
 import { useMounted } from "@/lib/use-mounted";
 import { cn } from "@/lib/utils";
 import {
-  formatBytes,
-  isValidOllamaName,
-  normalizeOllamaUrl,
-  ollamaLabel,
-  OLLAMA_MODELS,
-  SPEED_LABEL,
-  type Speed,
   findWebllm,
+  formatBytes,
   friendlyProgress,
   LEGACY_WEBLLM,
   recommendedWebllm,
+  SPEED_LABEL,
+  type Speed,
   WEBLLM_MODELS,
+  type WebllmModel,
   webllmId,
+  webllmVariants,
 } from "@/modules/assistant/domain/models";
-import {
-  deleteModel,
-  type OllamaTag,
-  ollamaStatus,
-  pullModel,
-  type PullProgress,
-} from "@/modules/assistant/infrastructure/ollama";
 import {
   cancelLoad,
   isModelCached,
@@ -56,8 +46,6 @@ import {
   webgpuStatus,
 } from "@/modules/assistant/infrastructure/webllm";
 import { useAssistantStore } from "@/stores/assistant-store";
-
-import { isAbort } from "./use-assistant";
 
 function ModelRow({
   title,
@@ -192,19 +180,24 @@ function StorageNote({ device, refresh }: { device: Device; refresh: number }) {
         Nothing is uploaded.
       </p>
       {device.isIOS && !device.standalone && (
-        <p>On iPhone, add Oink to your Home Screen first and download there to keep it.</p>
+        <p>
+          On iPhone, Safari and the Home Screen app keep separate storage. Add Oink to your Home
+          Screen first and download there, then open Oink from the Home Screen.
+        </p>
       )}
     </div>
   );
 }
 
-function WebllmPanel() {
+function WebllmPanel({ cloudAvailable }: { cloudAvailable: boolean }) {
   const active = useAssistantStore((s) => s.webllmModel);
   const update = useAssistantStore((s) => s.update);
   const [gpu, setGpu] = useState<"checking" | "ok" | "unsupported" | "no-adapter">("checking");
   const [f16, setF16] = useState(true);
   const [device, setDevice] = useState<Device | null>(null);
-  const [cached, setCached] = useState<Record<string, boolean>>({});
+  // base model id -> whichever weight format is on the device (f16 detection can
+  // differ between visits, so both formats count as installed)
+  const [cached, setCached] = useState<Record<string, string | null>>({});
   const [legacy, setLegacy] = useState<string[]>([]);
   const [busy, setBusy] = useState<{ id: string; p: LoadProgress } | null>(null);
   const [refresh, setRefresh] = useState(0);
@@ -216,8 +209,10 @@ function WebllmPanel() {
       setF16(s.f16);
       const pairs = await Promise.all(
         WEBLLM_MODELS.map(async (m) => {
-          const id = webllmId(m, s.f16);
-          return [id, await isModelCached(id)] as const;
+          for (const id of webllmVariants(m, s.f16)) {
+            if (await isModelCached(id)) return [m.id, id] as const;
+          }
+          return [m.id, null] as const;
         }),
       );
       setCached(Object.fromEntries(pairs));
@@ -232,19 +227,19 @@ function WebllmPanel() {
     if (active && !findWebllm(active)) update({ webllmModel: null });
   }, [active, update]);
 
-  const install = async (id: string) => {
+  const install = async (m: WebllmModel, id: string) => {
     setBusy({ id, p: { progress: 0, text: "Starting download…" } });
     await keepOnDevice();
     try {
       await loadModel(id, (p) => {
         setBusy({ id, p });
       });
-      setCached((c) => ({ ...c, [id]: true }));
+      setCached((c) => ({ ...c, [m.id]: id }));
       update({ webllmModel: id });
       toast.success("Ready! 🧠🐷", { description: "Saved on this device. Works offline." });
     } catch (e) {
       const kept = await isModelCached(id);
-      setCached((c) => ({ ...c, [id]: kept }));
+      setCached((c) => ({ ...c, [m.id]: kept ? id : null }));
       if (e instanceof LoadCancelled)
         toast("Download paused", { description: "Tap Download to resume." });
       else if (kept)
@@ -258,10 +253,10 @@ function WebllmPanel() {
     }
   };
 
-  const remove = async (id: string) => {
+  const remove = async (m: WebllmModel, id: string) => {
     await removeModel(id);
-    setCached((c) => ({ ...c, [id]: false }));
-    if (active === id) update({ webllmModel: null });
+    setCached((c) => ({ ...c, [m.id]: null }));
+    if (findWebllm(active) === m) update({ webllmModel: null });
     setRefresh((r) => r + 1);
     toast("Model removed", { description: "Storage freed." });
   };
@@ -289,16 +284,24 @@ function WebllmPanel() {
         <p className="flex gap-2 rounded-md bg-warning/15 p-3 text-body-sm">
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
           <span>
-            This browser can&apos;t run on-device AI. Try <strong>Ollama</strong> instead.
+            This browser can&apos;t run on-device AI.{" "}
+            {cloudAvailable ? (
+              <>
+                Switch to <strong>Cloud (free)</strong> above.
+              </>
+            ) : (
+              "Try Chrome or Edge on a computer, or a newer phone."
+            )}
           </span>
         </p>
       )}
       <StorageNote device={device} refresh={refresh} />
       <ul className="grid gap-2">
         {models.map((m) => {
-          const id = webllmId(m, f16);
-          const isCached = cached[id] === true;
-          const isActive = active === id && isCached;
+          const cachedId = cached[m.id] ?? null;
+          const id = cachedId ?? webllmId(m, f16);
+          const isCached = cachedId !== null;
+          const isActive = isCached && findWebllm(active) === m;
           const loadingThis = busy?.id === id;
           return (
             <ModelRow
@@ -332,14 +335,14 @@ function WebllmPanel() {
                       Use
                     </Button>
                   )}
-                  <ConfirmRemove label={m.label} onConfirm={() => void remove(id)} />
+                  <ConfirmRemove label={m.label} onConfirm={() => void remove(m, id)} />
                 </>
               ) : (
                 <Button
                   size="sm"
                   variant="secondary"
                   disabled={gpu !== "ok" || busy !== null}
-                  onClick={() => void install(id)}
+                  onClick={() => void install(m, id)}
                 >
                   <Download aria-hidden /> Download
                 </Button>
@@ -362,300 +365,37 @@ function WebllmPanel() {
   );
 }
 
-const installedName = (tags: OllamaTag[], name: string) =>
-  tags.find((t) => t.name === name || t.name === `${name}:latest`)?.name ?? null;
-
-function OllamaPanel() {
-  const url = useAssistantStore((s) => s.ollamaUrl);
-  const active = useAssistantStore((s) => s.ollamaModel);
-  const update = useAssistantStore((s) => s.update);
-  const [draftUrl, setDraftUrl] = useState(url);
-  const [status, setStatus] = useState<
-    | { state: "checking" }
-    | { state: "fail" }
-    | { state: "ok"; version: string; models: OllamaTag[] }
-  >({ state: "checking" });
-  const [pull, setPull] = useState<{ name: string; p: PullProgress } | null>(null);
-  const [custom, setCustom] = useState("");
-  const abort = useRef<AbortController | null>(null);
-
-  const check = useCallback(async (base: string) => {
-    setStatus({ state: "checking" });
-    const res = await ollamaStatus(base, AbortSignal.timeout(4000));
-    setStatus(
-      res.ok ? { state: "ok", version: res.version, models: res.models } : { state: "fail" },
-    );
-    return res;
-  }, []);
-
-  useEffect(() => {
-    let live = true;
-    void ollamaStatus(url, AbortSignal.timeout(4000)).then((res) => {
-      if (live)
-        setStatus(
-          res.ok ? { state: "ok", version: res.version, models: res.models } : { state: "fail" },
-        );
-    });
-    return () => {
-      live = false;
-    };
-  }, [url]);
-
-  useEffect(
-    () => () => {
-      abort.current?.abort();
-    },
-    [],
-  );
-
-  const connect = () => {
-    const base = normalizeOllamaUrl(draftUrl);
-    if (!base) {
-      toast.error("Enter a valid address, like http://localhost:11434");
-      return;
-    }
-    setDraftUrl(base);
-    if (base === url) void check(base);
-    else update({ ollamaUrl: base, ollamaModel: null });
-  };
-
-  const get = async (name: string) => {
-    const ctrl = new AbortController();
-    abort.current = ctrl;
-    setPull({ name, p: { status: "Starting…" } });
-    try {
-      await pullModel(
-        url,
-        name,
-        (p) => {
-          setPull({ name, p });
-        },
-        ctrl.signal,
-      );
-      const res = await check(url);
-      const tag = res.ok ? installedName(res.models, name) : null;
-      if (tag) update({ ollamaModel: tag });
-      setCustom("");
-      toast.success(`${name} is ready! 🧠🐷`);
-    } catch (e) {
-      if (isAbort(e)) toast("Download cancelled");
-      else
-        toast.error("Download failed", { description: e instanceof Error ? e.message : undefined });
-    } finally {
-      setPull(null);
-      abort.current = null;
-    }
-  };
-
-  const remove = async (name: string) => {
-    try {
-      await deleteModel(url, name);
-      if (active === name) update({ ollamaModel: null });
-      toast("Model removed from Ollama");
-      await check(url);
-    } catch (e) {
-      toast.error("Couldn't remove", { description: e instanceof Error ? e.message : undefined });
-    }
-  };
-
-  const pullProgress = (name: string) =>
-    pull?.name === name ? (
-      <Progress
-        value={pull.p.total ? (pull.p.completed ?? 0) / pull.p.total : 0}
-        text={
-          pull.p.total
-            ? `${pull.p.status} · ${formatBytes(pull.p.completed ?? 0)} of ${formatBytes(pull.p.total)}`
-            : pull.p.status
-        }
-        onCancel={() => abort.current?.abort()}
-      />
-    ) : null;
-
-  const origin = typeof window === "undefined" ? "" : window.location.origin;
-  const models = status.state === "ok" ? status.models : [];
-  const curated = OLLAMA_MODELS.filter((m) => !installedName(models, m.name));
-
+function CloudPanel() {
   return (
-    <div className="grid gap-4">
-      <form
-        className="grid gap-1.5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          connect();
-        }}
-      >
-        <Label htmlFor="ollama-url">Ollama address</Label>
-        <div className="flex gap-2">
-          <Input
-            id="ollama-url"
-            value={draftUrl}
-            onChange={(e) => {
-              setDraftUrl(e.target.value);
-            }}
-            inputMode="url"
-            autoComplete="off"
-            spellCheck={false}
-          />
-          <Button type="submit" variant="secondary" disabled={status.state === "checking"}>
-            <PlugZap aria-hidden /> Connect
-          </Button>
-        </div>
-        <p className="text-caption text-fg-muted" aria-live="polite">
-          {status.state === "checking"
-            ? "Connecting…"
-            : status.state === "ok"
-              ? `Connected · Ollama ${status.version}`
-              : "Not connected"}
-        </p>
-      </form>
-
-      {status.state === "fail" && (
-        <div className="grid gap-2 rounded-md bg-surface-2 p-3 text-body-sm">
-          <p className="font-medium">Can&apos;t reach Ollama. Quick fix:</p>
-          <ol className="list-decimal space-y-1 pl-5 text-fg-muted">
-            <li>
-              Install it from{" "}
-              <a
-                href="https://ollama.com/download"
-                target="_blank"
-                rel="noreferrer"
-                className="underline underline-offset-4"
-              >
-                ollama.com
-              </a>{" "}
-              and open it.
-            </li>
-            <li>Make sure the address above matches (default port 11434).</li>
-            {!/^https?:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(origin) && (
-              <li>
-                Allow this site: set{" "}
-                <code className="rounded bg-surface px-1">OLLAMA_ORIGINS={origin}</code> and restart
-                Ollama.
-              </li>
-            )}
-          </ol>
-        </div>
-      )}
-
-      {status.state === "ok" && (
-        <>
-          <section className="grid gap-2" aria-labelledby="ollama-installed">
-            <h3 id="ollama-installed" className="text-body-sm font-semibold">
-              Installed models
-            </h3>
-            {models.length === 0 ? (
-              <p className="text-body-sm text-fg-muted">None yet. Download one below.</p>
-            ) : (
-              <ul className="grid gap-2">
-                {models.map((m) => (
-                  <ModelRow
-                    key={m.name}
-                    title={ollamaLabel(m.name)}
-                    meta={m.cloud ? "Cloud · runs on Ollama's servers" : formatBytes(m.size)}
-                    active={active === m.name}
-                  >
-                    {active === m.name ? (
-                      <span className="flex items-center gap-1 text-body-sm font-medium">
-                        <Check className="size-4 text-income" aria-hidden /> In use
-                      </span>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          update({ ollamaModel: m.name });
-                        }}
-                      >
-                        Use
-                      </Button>
-                    )}
-                    <ConfirmRemove
-                      label={ollamaLabel(m.name)}
-                      onConfirm={() => void remove(m.name)}
-                    />
-                  </ModelRow>
-                ))}
-              </ul>
-            )}
-            {models.some((m) => m.cloud) && (
-              <p className="text-caption text-fg-muted">
-                Cloud models aren&apos;t private. Prefer a local one.
-              </p>
-            )}
-          </section>
-
-          <section className="grid gap-2" aria-labelledby="ollama-get">
-            <h3 id="ollama-get" className="text-body-sm font-semibold">
-              Get a model
-            </h3>
-            <ul className="grid gap-2">
-              {curated.map((m) => (
-                <ModelRow
-                  key={m.name}
-                  title={m.label}
-                  meta={`${String(m.sizeGB)} GB download · ${String(m.ramGB)} GB+ RAM`}
-                  note={m.note}
-                  recommended={m.recommended}
-                >
-                  {pullProgress(m.name) ?? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={pull !== null}
-                      onClick={() => void get(m.name)}
-                    >
-                      <Download aria-hidden /> Download
-                    </Button>
-                  )}
-                </ModelRow>
-              ))}
-            </ul>
-            <form
-              className="grid gap-1.5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!isValidOllamaName(custom)) {
-                  toast.error("Enter a model name like qwen2.5:7b");
-                  return;
-                }
-                void get(custom.trim());
-              }}
-            >
-              <Label htmlFor="ollama-custom">Other model</Label>
-              <div className="flex gap-2">
-                <Input
-                  id="ollama-custom"
-                  placeholder="e.g. qwen2.5:7b"
-                  value={custom}
-                  onChange={(e) => {
-                    setCustom(e.target.value);
-                  }}
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={pull !== null}
-                />
-                <Button
-                  type="submit"
-                  variant="secondary"
-                  disabled={pull !== null || !custom.trim()}
-                >
-                  Download
-                </Button>
-              </div>
-              {pull && !OLLAMA_MODELS.some((m) => m.name === pull.name) && pullProgress(pull.name)}
-            </form>
-          </section>
-        </>
-      )}
+    <div className="grid gap-2 rounded-md bg-surface-2 p-3 text-body-sm">
+      <p className="flex items-center gap-2 font-medium">
+        <Cloud className="size-4" aria-hidden /> Free cloud AI · ready, no download
+      </p>
+      <p className="text-caption text-fg-muted">
+        Works on any phone or browser. Your question and a short summary of your money (totals,
+        budgets, bills, goals) are sent to the AI provider to get an answer. No passwords or account
+        numbers are sent. Pick <strong>This device</strong> to keep everything on your phone.
+      </p>
     </div>
   );
 }
 
-export function AiSettings({ pigName }: { pigName: string }) {
+export function AiSettings({
+  pigName,
+  cloudAvailable,
+}: {
+  pigName: string;
+  cloudAvailable: boolean;
+}) {
   const mounted = useMounted();
   const enabled = useAssistantStore((s) => s.enabled);
   const provider = useAssistantStore((s) => s.provider);
   const update = useAssistantStore((s) => s.update);
+  const cloud = cloudAvailable && provider === "cloud";
+
+  useEffect(() => {
+    if (mounted && provider === "cloud" && !cloudAvailable) update({ provider: "webllm" });
+  }, [mounted, provider, cloudAvailable, update]);
 
   if (!mounted) return <div className="h-14" aria-hidden />;
 
@@ -669,7 +409,7 @@ export function AiSettings({ pigName }: { pigName: string }) {
           <div>
             <Label htmlFor="ai-enabled">Smart {pigName}</Label>
             <p className="text-caption font-normal text-fg-muted">
-              Optional. Runs privately on your device.
+              Optional and free. Runs on your device, or in the cloud.
             </p>
           </div>
         </div>
@@ -683,18 +423,20 @@ export function AiSettings({ pigName }: { pigName: string }) {
       </div>
       {enabled && (
         <>
-          <Segmented
-            label="Where the AI runs"
-            value={provider}
-            onChange={(p) => {
-              update({ provider: p });
-            }}
-            options={[
-              { value: "webllm", label: "This browser" },
-              { value: "ollama", label: "Ollama" },
-            ]}
-          />
-          {provider === "webllm" ? <WebllmPanel /> : <OllamaPanel />}
+          {cloudAvailable && (
+            <Segmented
+              label="Where the AI runs"
+              value={cloud ? "cloud" : "webllm"}
+              onChange={(p) => {
+                update({ provider: p });
+              }}
+              options={[
+                { value: "webllm", label: "This device" },
+                { value: "cloud", label: "Cloud (free)" },
+              ]}
+            />
+          )}
+          {cloud ? <CloudPanel /> : <WebllmPanel cloudAvailable={cloudAvailable} />}
         </>
       )}
     </div>

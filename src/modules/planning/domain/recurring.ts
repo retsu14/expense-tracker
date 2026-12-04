@@ -94,6 +94,20 @@ export function occurrenceStatus(
   return "upcoming";
 }
 
+/** Field-by-field compare (jsonb does not keep key order, so JSON.stringify is unreliable). */
+export function sameSchedule(a: Schedule, b: Schedule) {
+  switch (a.type) {
+    case "monthly":
+      return b.type === "monthly" && a.day === b.day;
+    case "semi_monthly":
+      return b.type === "semi_monthly" && a.days[0] === b.days[0] && a.days[1] === b.days[1];
+    case "weekly":
+      return b.type === "weekly" && a.weekday === b.weekday;
+    case "yearly":
+      return b.type === "yearly" && a.month === b.month && a.day === b.day;
+  }
+}
+
 export function postKey(recurringId: string, due: Ymd) {
   return `rec:${recurringId}:${due}`;
 }

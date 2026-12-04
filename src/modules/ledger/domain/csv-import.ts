@@ -3,13 +3,19 @@ import { isYmd, type Ymd } from "@/shared/kernel/time";
 export type DateFormat = "ymd" | "mdy" | "dmy";
 export type SignMode = "negative_is_expense" | "all_expense" | "all_income";
 
+export type Delimiter = "," | ";";
+
 export type ImportMapping = {
   date: number;
   amount: number;
   note: number | null;
   category: number | null;
+  /** Optional "Type" column (our own export): expense / income / transfer. */
+  type?: number | null;
   dateFormat: DateFormat;
   sign: SignMode;
+  /** File delimiter; ";" files use a decimal comma. */
+  delimiter?: Delimiter;
 };
 
 export type ParsedRow = {
@@ -24,11 +30,14 @@ export type ParsedRow = {
 
 export type RowError = { line: number; message: string };
 
+export function detectDelimiter(text: string): Delimiter {
+  const firstLine = text.replace(/^﻿/, "").split(/\r?\n/, 1)[0] ?? "";
+  return (firstLine.match(/;/g)?.length ?? 0) > (firstLine.match(/,/g)?.length ?? 0) ? ";" : ",";
+}
+
 export function parseCsv(text: string): string[][] {
   const src = text.replace(/^﻿/, "");
-  const firstLine = src.split(/\r?\n/, 1)[0] ?? "";
-  const delimiter =
-    (firstLine.match(/;/g)?.length ?? 0) > (firstLine.match(/,/g)?.length ?? 0) ? ";" : ",";
+  const delimiter = detectDelimiter(src);
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
@@ -74,11 +83,8 @@ export function parseDate(value: string, format: DateFormat): Ymd | null {
   return isYmd(ymd) ? ymd : null;
 }
 
-export function parseAmount(value: string): number | null {
-  let text = value
-    .trim()
-    .replace(/[₱$\s]|PHP/gi, "")
-    .replace(/,/g, "");
+export function parseAmount(value: string, delimiter: Delimiter = ","): number | null {
+  let text = value.trim().replace(/[₱$\s]|PHP/gi, "");
   let negative = false;
   if (/^\(.*\)$/.test(text)) {
     negative = true;
@@ -88,6 +94,13 @@ export function parseAmount(value: string): number | null {
     negative = !negative;
     text = text.slice(1);
   } else if (text.startsWith("+")) text = text.slice(1);
+  if (delimiter === ";" ? text.includes(",") : /^\d+,\d{1,2}$/.test(text)) {
+    // Decimal comma: "12,50" or (in ";" files) "1.234,56".
+    text = text.replace(/\./g, "").replace(",", ".");
+  } else if (delimiter === ";" && /^\d{1,3}(\.\d{3})+$/.test(text)) {
+    // ";" file, dots as thousands and no decimals: "1.234".
+    text = text.replace(/\./g, "");
+  } else text = text.replace(/,/g, "");
   if (!/^\d+(\.\d{1,2})?$/.test(text)) return null;
   const centavos = Math.round(Number(text) * 100);
   return negative ? -centavos : centavos;
@@ -106,15 +119,28 @@ function hash(input: string) {
   return (h2 >>> 0).toString(16).padStart(8, "0") + (h1 >>> 0).toString(16).padStart(8, "0");
 }
 
+/** Undo the export's formula guard: `'=SUM(…)` → `=SUM(…)`. */
+function unguard(text: string) {
+  return /^'[=+\-@\t\r]/.test(text) ? text.slice(1) : text;
+}
+
 export function mapRows(rows: string[][], mapping: ImportMapping, hasHeader: boolean) {
   const parsed: ParsedRow[] = [];
   const errors: RowError[] = [];
   const seen = new Map<string, number>();
+  let transfers = 0;
+  const typeCol = mapping.type ?? null;
 
   rows.slice(hasHeader ? 1 : 0).forEach((row, i) => {
     const line = i + (hasHeader ? 2 : 1);
+    const type = typeCol === null ? "" : unguard(row[typeCol] ?? "").toLowerCase();
+    if (type === "transfer") {
+      // Transfers move money between two wallets; a single-wallet import can't recreate them.
+      transfers++;
+      return;
+    }
     const date = parseDate(row[mapping.date] ?? "", mapping.dateFormat);
-    const raw = parseAmount(row[mapping.amount] ?? "");
+    const raw = parseAmount(row[mapping.amount] ?? "", mapping.delimiter);
     if (!date) {
       errors.push({ line, message: `Can't read the date "${row[mapping.date] ?? ""}".` });
       return;
@@ -124,15 +150,20 @@ export function mapRows(rows: string[][], mapping: ImportMapping, hasHeader: boo
       return;
     }
     const kind =
-      mapping.sign === "all_expense"
-        ? "expense"
-        : mapping.sign === "all_income"
-          ? "income"
-          : raw < 0
-            ? "expense"
-            : "income";
-    const note = (mapping.note === null ? "" : (row[mapping.note] ?? "")).slice(0, 140);
-    const category = mapping.category === null ? "" : (row[mapping.category] ?? "");
+      type === "expense" || type === "income"
+        ? type
+        : mapping.sign === "all_expense"
+          ? "expense"
+          : mapping.sign === "all_income"
+            ? "income"
+            : raw < 0
+              ? "expense"
+              : "income";
+    const note = unguard(mapping.note === null ? "" : (row[mapping.note] ?? "")).slice(0, 140);
+    const category = unguard(mapping.category === null ? "" : (row[mapping.category] ?? "")).slice(
+      0,
+      60,
+    );
     const base = `${date}|${kind}|${Math.abs(raw)}|${note.toLowerCase()}`;
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
@@ -147,12 +178,12 @@ export function mapRows(rows: string[][], mapping: ImportMapping, hasHeader: boo
     });
   });
 
-  return { parsed, errors };
+  return { parsed, errors, transfers };
 }
 
 export function guessMapping(header: string[]): Partial<ImportMapping> {
   const find = (re: RegExp) => {
-    const i = header.findIndex((h) => re.test(h.toLowerCase()));
+    const i = header.findIndex((h) => re.test(h.trim().toLowerCase()));
     return i >= 0 ? i : null;
   };
   return {
@@ -160,5 +191,6 @@ export function guessMapping(header: string[]): Partial<ImportMapping> {
     amount: find(/amount|amt|value|debit|php/) ?? 1,
     note: find(/desc|note|memo|details|particular|remarks|name/),
     category: find(/categ|type of|tag/),
+    type: find(/^(type|kind)$/),
   };
 }

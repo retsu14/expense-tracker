@@ -5,7 +5,7 @@ import { createTransaction, getSettings } from "@/modules/ledger/application/led
 import { evaluateAmount } from "@/modules/ledger/domain/amount-expression";
 import { debtProgress, debtTotals } from "@/modules/planning/domain/debt";
 import { DomainError, err, ok, type Result } from "@/shared/kernel/result";
-import { toYmd } from "@/shared/kernel/time";
+import { isYmd, toYmd } from "@/shared/kernel/time";
 import { parse } from "@/shared/validation";
 
 import type { PlanningDeps } from "./planning.use-cases";
@@ -26,6 +26,7 @@ const debtInput = z.object({
       z
         .string()
         .regex(/^\d{4}-\d{2}-\d{2}$/)
+        .refine(isYmd, "Pick a valid date.")
         .nullable(),
     ),
   note: z.string().trim().max(80).default(""),
@@ -93,7 +94,11 @@ export async function updateDebt(
     principal,
     dueDate: parsed.value.dueDate,
     note: parsed.value.note,
-    settledAt: existing.paid >= principal ? (existing.settledAt ?? deps.ledger.clock.now()) : null,
+    // settledAt marks a debt settled by hand; a fully paid debt is settled through
+    // remaining === 0 (debtProgress). A hand-settled debt stays settled unless the amount
+    // changed to more than what's been paid.
+    settledAt:
+      principal === existing.principal || existing.paid >= principal ? existing.settledAt : null,
   });
   return ok(undefined);
 }
@@ -145,10 +150,9 @@ export async function recordDebtPayment(
     transactionId,
   });
 
+  // No settledAt here: a fully paid debt shows as settled through remaining === 0, so trashing
+  // that payment's transaction later reopens it (settledAt is only for settling by hand).
   const left = remaining - amount;
-  if (left === 0) {
-    await deps.planning.updateDebt(userId, debt.id, { settledAt: deps.ledger.clock.now() });
-  }
   return ok({ remaining: left, settled: left === 0 });
 }
 

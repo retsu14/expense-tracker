@@ -15,6 +15,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { ResponsiveModal } from "@/components/ui/responsive-modal";
 import { centavosToInput } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { useSheetAutoFocus } from "@/lib/use-sheet-autofocus";
 import {
   ACCOUNT_TYPE_LABEL,
   ACCOUNT_TYPES,
@@ -181,6 +182,7 @@ function AccountForm({
   account: AccountWithBalance | null;
   onDone: () => void;
 }) {
+  const sheetFocus = useSheetAutoFocus();
   const [name, setName] = useState(account?.name ?? "");
   const [type, setType] = useState<AccountType>(account?.type ?? "ewallet");
   const [opening, setOpening] = useState(account ? centavosToInput(account.openingBalance) : "");
@@ -222,7 +224,7 @@ function AccountForm({
           id="acct-name"
           value={name}
           maxLength={30}
-          autoFocus
+          autoFocus={sheetFocus}
           aria-invalid={errors.name ? true : undefined}
           onChange={(e) => {
             setName(e.target.value);

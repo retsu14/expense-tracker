@@ -22,6 +22,7 @@ import { logoutAction } from "@/modules/identity/presentation/actions";
 import { requireUser } from "@/modules/identity/presentation/dal";
 import { syncPigProgress } from "@/modules/mascot/application/mascot.use-cases";
 import { identityDeps, ledgerDeps, mascotDeps } from "@/shared/container";
+import { env } from "@/shared/env";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -102,7 +103,7 @@ export default async function SettingsPage() {
           <CardHeader>
             <CardTitle>AI</CardTitle>
           </CardHeader>
-          <AiSettings pigName={user.pigName} />
+          <AiSettings pigName={user.pigName} cloudAvailable={Boolean(env().AI_API_KEY)} />
         </Card>
 
         <Card>

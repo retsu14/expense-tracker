@@ -4,6 +4,7 @@ import { Plus } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { useTypingFlag } from "@/lib/use-typing-flag";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui-store";
 
@@ -31,11 +32,12 @@ export function BottomNav() {
   const pathname = usePathname();
   const setQuickAddOpen = useUiStore((s) => s.setQuickAddOpen);
   const [home, activity, plan, insights] = primaryNav;
+  useTypingFlag();
 
   return (
     <nav
       aria-label="Main"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface/95 pb-safe backdrop-blur md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface/95 pb-safe backdrop-blur md:hidden typing:hidden"
     >
       <div className="mx-auto flex max-w-lg items-stretch px-2">
         {home && <Tab item={home} pathname={pathname} />}

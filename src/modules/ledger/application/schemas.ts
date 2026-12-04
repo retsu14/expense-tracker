@@ -3,9 +3,13 @@ import { z } from "zod";
 import { ACCOUNT_TYPES } from "@/modules/ledger/domain/account";
 import { CATEGORY_COLORS, CATEGORY_ICONS, CATEGORY_KINDS } from "@/modules/ledger/domain/category";
 import { NOTE_MAX, TRANSACTION_KINDS } from "@/modules/ledger/domain/transaction";
+import { isYmd } from "@/shared/kernel/time";
 
 const uuid = z.uuid("Pick an option.");
-const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a valid date.");
+const ymd = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a valid date.")
+  .refine(isYmd, "Pick a valid date.");
 const hex = z.string().regex(/^#[0-9a-f]{6}$/i);
 const optionalUuid = z
   .string()
@@ -25,7 +29,7 @@ export const transactionInput = z.object({
   date: ymd,
   time: z
     .string()
-    .regex(/^\d{2}:\d{2}$/)
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Pick a valid time.")
     .optional(),
   note: z.string().trim().max(NOTE_MAX, `Keep notes under ${NOTE_MAX} characters.`).default(""),
   idempotencyKey: z.string().min(8).max(64).optional(),
@@ -85,4 +89,5 @@ export const templateInput = z.object({
 });
 export type TemplateInput = z.input<typeof templateInput>;
 
-export const idList = z.array(uuid).min(1).max(100);
+// Trash lists up to 200 rows and bulk edit allows 200, so bulk delete/restore must too.
+export const idList = z.array(uuid).min(1).max(200);

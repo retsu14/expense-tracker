@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { parseEntry, type EntryContext } from "./entry-parser";
-import { normalizeOllamaUrl } from "./models";
+import { findWebllm, migrateAssistantPrefs, WEBLLM_MODELS, webllmVariants } from "./models";
 import { chatWindow, mergeDrafts, parseAiEntry, renderMarkdownLite, splitBold } from "./prompts";
 import { ruleTips, type AssistantSnapshot } from "./snapshot";
 
@@ -113,6 +113,15 @@ describe("AI entry", () => {
     });
   });
 
+  it("keeps real past dates and drops impossible or future ones", () => {
+    const withDate = (date: string) =>
+      parseAiEntry(JSON.stringify({ kind: "expense", amount: 50, date }), ctx)?.date;
+    expect(withDate("2026-11-05")).toBe("2026-11-05");
+    expect(withDate("2026-02-29")).toBeNull();
+    expect(withDate("2026-04-31")).toBeNull();
+    expect(withDate("2026-11-07")).toBeNull();
+  });
+
   it("keeps deterministic rule fields and fills gaps from AI", () => {
     const rule = parseEntry("cake for mama 450", ctx);
     const merged = mergeDrafts(rule, {
@@ -127,10 +136,32 @@ describe("AI entry", () => {
 });
 
 describe("helpers", () => {
-  it("normalizes Ollama URLs", () => {
-    expect(normalizeOllamaUrl("localhost:11434")).toBe("http://localhost:11434");
-    expect(normalizeOllamaUrl("")).toBe("http://localhost:11434");
-    expect(normalizeOllamaUrl("ftp://x")).toBeNull();
+  it("moves old Ollama prefs to cloud", () => {
+    const v1 = {
+      enabled: true,
+      provider: "ollama",
+      ollamaUrl: "x",
+      ollamaModel: "y",
+      webllmModel: null,
+    };
+    expect(migrateAssistantPrefs(v1, 1)).toEqual({
+      enabled: true,
+      provider: "cloud",
+      webllmModel: null,
+    });
+    const keep = { provider: "webllm", webllmModel: "a" };
+    expect(migrateAssistantPrefs(keep, 1)).toEqual(keep);
+    expect(migrateAssistantPrefs(undefined, 0)).toEqual({});
+  });
+
+  it("knows both weight formats of a model", () => {
+    const m = WEBLLM_MODELS[0];
+    if (!m) throw new Error("no models");
+    const [f16, f32] = webllmVariants(m, true);
+    expect(f16).toBe(m.id);
+    expect(f32).toContain("q4f32_1");
+    expect(webllmVariants(m, false)).toEqual([f32, f16]);
+    expect(findWebllm(f32 ?? null)).toBe(m);
   });
 
   it("renders lite markdown safely", () => {
@@ -213,11 +244,8 @@ describe("model catalog", () => {
   });
 
   it("uses tier names instead of model brands", async () => {
-    const { WEBLLM_MODELS, OLLAMA_MODELS, ollamaLabel, friendlyProgress } =
-      await import("./models");
-    for (const m of [...WEBLLM_MODELS, ...OLLAMA_MODELS])
-      expect(m.label).toMatch(/^(Tiny|Fast|Balanced|Smart) · /);
-    expect(ollamaLabel("qwen2.5:3b")).toBe("Balanced · 3B");
+    const { friendlyProgress } = await import("./models");
+    for (const m of WEBLLM_MODELS) expect(m.label).toMatch(/^(Tiny|Fast|Balanced|Smart) · /);
     expect(friendlyProgress("Fetching param cache[1/7]", 0.42)).toBe("Downloading… 42%");
   });
 });

@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ResponsiveModal } from "@/components/ui/responsive-modal";
 import { cn } from "@/lib/utils";
+import { useSheetAutoFocus } from "@/lib/use-sheet-autofocus";
 import type { SavedFilter } from "@/modules/ledger/domain/ports";
 import {
   filterToParams,
@@ -19,6 +20,7 @@ import {
 import { deleteSavedFilterAction, saveFilterAction } from "@/modules/ledger/presentation/actions";
 
 export function SavedViews({ views, filter }: { views: SavedFilter[]; filter: TransactionFilter }) {
+  const sheetFocus = useSheetAutoFocus();
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
   const [pending, startTransition] = useTransition();
@@ -109,7 +111,7 @@ export function SavedViews({ views, filter }: { views: SavedFilter[]; filter: Tr
             <Label htmlFor="view-name">Name</Label>
             <Input
               id="view-name"
-              autoFocus
+              autoFocus={sheetFocus}
               maxLength={30}
               placeholder="Grab rides"
               value={name}

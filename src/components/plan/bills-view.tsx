@@ -17,6 +17,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { centavosToInput } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { useSheetAutoFocus } from "@/lib/use-sheet-autofocus";
 import type {
   billOccurrences,
   listRecurring,
@@ -330,6 +331,7 @@ function RecurringForm({
   categories: (Option & { kind: "expense" | "income" })[];
   onDone: () => void;
 }) {
+  const sheetFocus = useSheetAutoFocus();
   const [kind, setKind] = useState<"expense" | "income">(item?.kind ?? "expense");
   const [name, setName] = useState(item?.name ?? "");
   const [amount, setAmount] = useState(item ? centavosToInput(item.amount) : "");
@@ -422,7 +424,7 @@ function RecurringForm({
             id="r-name"
             value={name}
             maxLength={40}
-            autoFocus
+            autoFocus={sheetFocus}
             placeholder={kind === "income" ? "Salary" : "Meralco"}
             aria-invalid={errors.name ? true : undefined}
             onChange={(e) => {

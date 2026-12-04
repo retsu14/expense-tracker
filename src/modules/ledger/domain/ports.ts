@@ -23,6 +23,7 @@ export type TransactionPatch = Partial<
     | "occurredAt"
     | "note"
     | "tags"
+    | "deletedAt"
   >
 >;
 

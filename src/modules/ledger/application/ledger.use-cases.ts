@@ -4,8 +4,8 @@ import {
   DEFAULT_CATEGORIES,
   validateCategoryName,
 } from "@/modules/ledger/domain/category";
-import { evaluateAmount } from "@/modules/ledger/domain/amount-expression";
-import type { NewTransaction } from "@/modules/ledger/domain/ports";
+import { evaluateAmount, evaluateSignedAmount } from "@/modules/ledger/domain/amount-expression";
+import type { NewTransaction, TransactionPatch } from "@/modules/ledger/domain/ports";
 import { DEFAULT_PAYDAY, type UserSettings } from "@/modules/ledger/domain/settings";
 import { MAX_TEMPLATES } from "@/modules/ledger/domain/template";
 import {
@@ -21,7 +21,7 @@ import {
 } from "@/modules/ledger/domain/transaction-query";
 import { DEFAULT_TIMEZONE } from "@/shared/kernel/clock";
 import { DomainError, err, ok, type Result } from "@/shared/kernel/result";
-import { toYmd, zonedDateTime } from "@/shared/kernel/time";
+import { toHm, toYmd, type Ymd, zonedDateTime } from "@/shared/kernel/time";
 import { parse } from "@/shared/validation";
 
 import type { LedgerDeps } from "./deps";
@@ -45,10 +45,11 @@ const notFound = (what: string) => err(new DomainError("not_found", `${what} not
 function money(input: string, field: string, allowZero = false): Result<number> {
   const text = input.trim();
   if (allowZero && (text === "" || /^0+(\.0+)?$/.test(text))) return ok(0);
-  const negative = allowZero && text.startsWith("-");
-  const value = evaluateAmount(negative ? text.slice(1) : text);
+  // allowZero fields (opening balances, fees) may be zero or negative; evaluate the whole
+  // expression with its sign so "-100+50" is -50, not -(100+50).
+  const value = allowZero ? evaluateSignedAmount(text) : evaluateAmount(text);
   if (value === null) return fieldError(field, "Enter a valid amount, like 150 or 120+30.");
-  return ok(negative ? -value : value);
+  return ok(value);
 }
 
 export async function getSettings(deps: LedgerDeps, userId: string): Promise<UserSettings> {
@@ -295,7 +296,14 @@ export async function quickAddContext(deps: LedgerDeps, userId: string) {
   };
 }
 
-type BuiltRows = { main: NewTransaction; fee: NewTransaction | null };
+type BuiltRows = {
+  main: NewTransaction;
+  fee: NewTransaction | null;
+  /** Inputs updateTransaction needs to keep the original time of day. */
+  date: Ymd;
+  hasTime: boolean;
+  timezone: string;
+};
 
 async function buildRows(
   deps: LedgerDeps,
@@ -379,7 +387,17 @@ async function buildRows(
     };
   }
 
-  return ok({ main, fee: feeRow });
+  return ok({ main, fee: feeRow, date: v.date, hasTime: v.time !== undefined, timezone });
+}
+
+/** Postgres unique_violation (23505), possibly wrapped by the driver/ORM in `cause`. */
+function isUniqueViolation(error: unknown) {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && typeof current === "object" && current !== null; depth++) {
+    if ((current as { code?: unknown }).code === "23505") return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
 }
 
 export async function createTransaction(
@@ -398,9 +416,19 @@ export async function createTransaction(
 
   const rows = await buildRows(deps, userId, input, deps.newId());
   if (!rows.ok) return rows;
-  await deps.ledger.applyChanges(userId, {
-    insert: rows.value.fee ? [rows.value.main, rows.value.fee] : [rows.value.main],
-  });
+  try {
+    await deps.ledger.applyChanges(userId, {
+      insert: rows.value.fee ? [rows.value.main, rows.value.fee] : [rows.value.main],
+    });
+  } catch (error) {
+    // Two requests with the same key raced past the check above: return the winner.
+    const savedKey = rows.value.main.idempotencyKey;
+    if (savedKey && isUniqueViolation(error)) {
+      const existing = await deps.ledger.findByIdempotencyKey(userId, savedKey);
+      if (existing) return ok({ id: existing.id, duplicate: true });
+    }
+    throw error;
+  }
   return ok({ id: rows.value.main.id, duplicate: false });
 }
 
@@ -427,10 +455,19 @@ export async function updateTransaction(
     id,
   );
   if (!rows.ok) return rows;
-  const { main, fee } = rows.value;
+  const { main, fee, date, hasTime, timezone } = rows.value;
   const oldFee = await deps.ledger.getLinked(userId, id);
 
-  const { id: _id, userId: _u, idempotencyKey: _k, linkedId: _l, ...patch } = main;
+  // The edit form sends no time: keep the original moment if the day is unchanged,
+  // otherwise move the original time of day onto the new date.
+  const occurredAt = hasTime
+    ? main.occurredAt
+    : toYmd(existing.occurredAt, timezone) === date
+      ? existing.occurredAt
+      : zonedDateTime(date, toHm(existing.occurredAt, timezone), timezone);
+
+  const { id: _id, userId: _u, idempotencyKey: _k, linkedId: _l, ...built } = main;
+  const patch: TransactionPatch = { ...built, occurredAt, splitGroup: existing.splitGroup };
   const update = [{ id, patch }];
   const insert: NewTransaction[] = [];
   const hardDelete: string[] = [];
@@ -445,12 +482,14 @@ export async function updateTransaction(
         toAccountId: null,
         categoryId: fee.categoryId,
         splitGroup: null,
-        occurredAt: fee.occurredAt,
+        occurredAt,
         note: fee.note,
         tags: [],
+        // The fee may have been trashed on its own (older clients allowed it); bring it back.
+        deletedAt: null,
       },
     });
-  } else if (fee) insert.push(fee);
+  } else if (fee) insert.push({ ...fee, occurredAt });
   else if (oldFee) hardDelete.push(oldFee.id);
 
   await deps.ledger.applyChanges(userId, { update, insert, hardDelete });

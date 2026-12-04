@@ -1,4 +1,4 @@
-import type { Ymd } from "@/shared/kernel/time";
+import { isYmd, type Ymd } from "@/shared/kernel/time";
 
 import type { EntryContext, EntryDraft, EntryKind } from "./entry-parser";
 
@@ -122,10 +122,7 @@ export function parseAiEntry(raw: string, ctx: EntryContext): Partial<EntryDraft
   const account = byName(ctx.accounts, str(data.account));
   const toAccount = byName(ctx.accounts, str(data.toAccount));
   const date = str(data.date);
-  const validDate: Ymd | null =
-    date && /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= ctx.today && !Number.isNaN(Date.parse(date))
-      ? date
-      : null;
+  const validDate: Ymd | null = date && isYmd(date) && date <= ctx.today ? date : null;
   return {
     kind,
     amount,

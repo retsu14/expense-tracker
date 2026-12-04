@@ -17,7 +17,7 @@ Expense and budget tracker for the Philippines, with a pig that gets chubby when
 - **Insights** — spending by category, trends, a daily heatmap, a 30-day cash-flow forecast, a monthly recap you can share, and CSV/JSON export.
 - **The pig** — a health score from your budgets, balance, bills and debts. It reacts to taps, follows your cursor and talks.
 - **Pig badges** — reach a total balance of ₱1k, ₱5k, ₱10k, ₱25k, ₱50k, ₱100k, ₱250k and ₱1M to unlock a sprout, bandana, coin charm, shades, grad cap, crown, royal cape and finally a golden pig. Each unlock plays a short celebration, every item has its own idle motion and tap trick, and badges are kept even if your balance drops later.
-- **Optional local AI** — chat about your money and get monthly check-ins, running in your browser (WebLLM) or through [Ollama](https://ollama.com). Nothing leaves your device.
+- **Optional free AI** — chat about your money and get monthly check-ins, running on-device in your browser (WebLLM, nothing leaves your device) or through a free cloud model.
 - **Works like an app** — installable PWA, logs offline and syncs later, optional PIN lock, dark and light themes, usable down to 320px screens.
 
 <p align="center">
@@ -48,7 +48,7 @@ Expense and budget tracker for the Philippines, with a pig that gets chubby when
 | Data    | Neon Postgres, Drizzle ORM (SQL migrations in `drizzle/`)              |
 | Storage | Cloudflare R2 for avatars (server-side only, private bucket)           |
 | Auth    | Username + password (Argon2id), one-time recovery codes, no email      |
-| AI      | WebLLM (WebGPU) or Ollama, both optional                               |
+| AI      | WebLLM (WebGPU) on-device, or a free OpenAI-compatible cloud model     |
 | Quality | Vitest, Playwright + axe, ESLint, Prettier, Husky, commitlint          |
 
 ## Getting started
@@ -136,16 +136,13 @@ npm run build && npx next start -p 3100
 E2E_BASE_URL=http://localhost:3100 npm run e2e
 ```
 
-## Optional local AI
+## Optional free AI
 
 Turn it on in **Settings → AI**.
 
 - **This browser** — downloads a small model once (270 MB–2.2 GB) and runs it with WebGPU. Needs a recent Chrome, Edge or Safari. GPUs without 16-bit shader support get a compatible build automatically.
-- **Ollama** — install [Ollama](https://ollama.com/download), then download a model from Settings. Ollama allows `localhost` by default. For a deployed site, allow its origin and restart Ollama:
-
-  ```bash
-  OLLAMA_ORIGINS=https://your-domain.com ollama serve
-  ```
+- **Cloud (free)** — for phones and browsers without WebGPU. Set `AI_API_KEY` (a free Google Gemini key from https://aistudio.google.com/apikey works out of the box). Any OpenAI-compatible API works through `AI_BASE_URL` and `AI_MODEL`. With no key, the option is hidden. Requests go through `/api/assistant/chat` (signed-in users only, 20 per minute per user), so the key never reaches the browser. In cloud mode the question and the computed summary are sent to that provider.
+- **iPhone** — Safari and the Home Screen app keep separate storage, so download the model inside the one you use.
 
 The AI only sees computed totals (budgets, bills, goals, balances), never raw transactions.
 
@@ -162,7 +159,7 @@ src/
 │   ├── ledger/          Wallets, categories, transactions, CSV import
 │   ├── planning/        Budgets, bills, goals, debts, notifications
 │   ├── analytics/       Insights, forecast, recap, export
-│   ├── assistant/       Entry parser, AI prompts, WebLLM/Ollama adapters
+│   ├── assistant/       Entry parser, AI prompts, WebLLM/cloud adapters
 │   └── mascot/          Pig mood, health scoring and balance badges
 │       └── <module>/{domain, application, infrastructure, presentation}
 ├── shared/              DB client, env, storage, kernel (money, time, result)

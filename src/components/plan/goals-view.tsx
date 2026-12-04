@@ -18,6 +18,7 @@ import { ResponsiveModal } from "@/components/ui/responsive-modal";
 import { Segmented } from "@/components/ui/segmented";
 import { centavosToInput, formatPeso } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { useSheetAutoFocus } from "@/lib/use-sheet-autofocus";
 import {
   CATEGORY_COLORS,
   CATEGORY_ICONS,
@@ -320,6 +321,7 @@ function MoveMoney({
   initial: "add" | "withdraw";
   onDone: () => void;
 }) {
+  const sheetFocus = useSheetAutoFocus();
   const [direction, setDirection] = useState(initial);
   const [amount, setAmount] = useState(
     goal.monthlyNeeded && initial === "add" ? centavosToInput(goal.monthlyNeeded) : "",
@@ -372,7 +374,7 @@ function MoveMoney({
         <Input
           id="g-move"
           inputMode="decimal"
-          autoFocus
+          autoFocus={sheetFocus}
           placeholder="1,000"
           value={amount}
           aria-invalid={error ? true : undefined}
@@ -392,6 +394,7 @@ function MoveMoney({
 }
 
 function GoalForm({ goal, onDone }: { goal: GoalWithProgress | null; onDone: () => void }) {
+  const sheetFocus = useSheetAutoFocus();
   const [name, setName] = useState(goal?.name ?? "");
   const [target, setTarget] = useState(goal ? centavosToInput(goal.target) : "");
   const [deadline, setDeadline] = useState(goal?.deadline ?? "");
@@ -445,7 +448,7 @@ function GoalForm({ goal, onDone }: { goal: GoalWithProgress | null; onDone: () 
           id="g-name"
           value={name}
           maxLength={40}
-          autoFocus
+          autoFocus={sheetFocus}
           placeholder="New laptop"
           aria-invalid={errors.name ? true : undefined}
           onChange={(e) => {

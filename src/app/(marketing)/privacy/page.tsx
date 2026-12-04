@@ -21,7 +21,7 @@ const SECTIONS = [
     body: [
       "We don't connect to your bank or e-wallet logins.",
       "We don't sell your data or show ads.",
-      "The optional AI runs in your browser or on your own computer through Ollama. Your finances aren't sent to an AI company.",
+      "The optional AI has two modes. On-device mode runs in your browser, so nothing leaves your phone. Cloud mode sends your question and a short money summary (totals, budgets, bills, goals; never passwords) to the AI provider to get an answer.",
     ],
   },
   {

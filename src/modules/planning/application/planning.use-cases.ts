@@ -25,6 +25,7 @@ import {
   occurrenceStatus,
   postKey,
   type Recurring,
+  sameSchedule,
 } from "@/modules/planning/domain/recurring";
 import { DomainError, err, ok, type Result } from "@/shared/kernel/result";
 import {
@@ -49,6 +50,8 @@ export type PlanningDeps = {
   planning: PlanningRepository;
   ledger: LedgerDeps;
 };
+
+const AUTO_POST_LOOKBACK_DAYS = 60;
 
 const fieldError = (field: string, message: string) =>
   err(new DomainError("validation_failed", message, { [field]: [message] }));
@@ -343,8 +346,39 @@ export async function createRecurring(
   const v = await validateRecurring(deps, userId, input);
   if (!v.ok) return v;
   const id = deps.ledger.newId();
-  await deps.planning.createRecurring({ ...v.value, id, userId, active: true });
+  const item: Recurring = { ...v.value, id, userId, active: true };
+  await deps.planning.createRecurring(item);
+  await skipPastOccurrences(deps, userId, item);
   return ok(id);
+}
+
+/**
+ * Auto-post only records occurrences that have no `recurring_posts` row. After a bill is
+ * created with a past start date, has its schedule/start/auto-post changed, or is resumed,
+ * the past occurrences of its (new) schedule were never "missed" — so mark them skipped
+ * (no transaction) instead of letting `autoPostDue` back-fill up to 60 days of them.
+ * Today's occurrence is left alone so it still posts. Manual bills are untouched: their
+ * past occurrences stay "overdue" as a reminder.
+ */
+async function skipPastOccurrences(deps: PlanningDeps, userId: string, item: Recurring) {
+  if (!item.active || !item.autoPost) return;
+  const { today } = await context(deps, userId);
+  const from = addDays(today, -AUTO_POST_LOOKBACK_DAYS);
+  const start = item.startDate > from ? item.startDate : from;
+  const end = addDays(today, -1);
+  const dues = occurrences(item.schedule, start, end);
+  if (dues.length === 0) return;
+  const posts = await deps.planning.listPosts(userId, start, end);
+  const done = new Set(posts.filter((p) => p.recurringId === item.id).map((p) => p.dueDate));
+  for (const due of dues) {
+    if (done.has(due)) continue;
+    await deps.planning.savePost(userId, {
+      recurringId: item.id,
+      dueDate: due,
+      status: "skipped",
+      transactionId: null,
+    });
+  }
 }
 
 export async function updateRecurring(
@@ -355,9 +389,15 @@ export async function updateRecurring(
 ): Promise<Result<void>> {
   const v = await validateRecurring(deps, userId, input);
   if (!v.ok) return v;
-  return (await deps.planning.updateRecurring(userId, id, v.value))
-    ? ok(undefined)
-    : notFound("Bill");
+  const existing = await deps.planning.getRecurring(userId, id);
+  if (!existing) return notFound("Bill");
+  if (!(await deps.planning.updateRecurring(userId, id, v.value))) return notFound("Bill");
+  const timingChanged =
+    !sameSchedule(existing.schedule, v.value.schedule) ||
+    existing.startDate !== v.value.startDate ||
+    existing.autoPost !== v.value.autoPost;
+  if (timingChanged) await skipPastOccurrences(deps, userId, { ...existing, ...v.value });
+  return ok(undefined);
 }
 
 export async function setRecurringActive(
@@ -366,9 +406,12 @@ export async function setRecurringActive(
   id: string,
   active: boolean,
 ) {
-  return (await deps.planning.updateRecurring(userId, id, { active }))
-    ? ok(undefined)
-    : notFound("Bill");
+  if (!(await deps.planning.updateRecurring(userId, id, { active }))) return notFound("Bill");
+  if (active) {
+    const item = await deps.planning.getRecurring(userId, id);
+    if (item) await skipPastOccurrences(deps, userId, item);
+  }
+  return ok(undefined);
 }
 
 export async function deleteRecurring(deps: PlanningDeps, userId: string, id: string) {
@@ -413,7 +456,7 @@ export async function markOccurrence(
 
 export async function autoPostDue(deps: PlanningDeps, userId: string) {
   const { today } = await context(deps, userId);
-  const from = addDays(today, -60);
+  const from = addDays(today, -AUTO_POST_LOOKBACK_DAYS);
   const [items, posts] = await Promise.all([
     deps.planning.listRecurring(userId),
     deps.planning.listPosts(userId, from, today),

@@ -7,6 +7,7 @@ import { extractTags, validateDraft } from "./transaction";
 import {
   decodeCursor,
   encodeCursor,
+  parseFilterParams,
   parseSearch,
   periodRange,
   resolveFilter,
@@ -95,6 +96,14 @@ describe("transaction query", () => {
     const r = resolveFilter({ ...EMPTY_FILTER, period: "today" }, now, TZ);
     expect(r.from?.toISOString()).toBe("2026-03-14T16:00:00.000Z");
     expect(r.to?.toISOString()).toBe("2026-03-15T16:00:00.000Z");
+  });
+
+  it("ignores impossible dates in filter URLs", () => {
+    const f = (from: string) => parseFilterParams({ from }).from;
+    expect(f("2026-02-28")).toBe("2026-02-28");
+    expect(f("2026-02-31")).toBeNull();
+    expect(f("2026-13-01")).toBeNull();
+    expect(f("26-02-01")).toBeNull();
   });
 
   it("round-trips cursors and rejects garbage", () => {

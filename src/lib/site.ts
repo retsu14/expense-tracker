@@ -77,7 +77,7 @@ export const FAQ = [
   },
   {
     q: "Is my data private?",
-    a: "Your data is only visible to your account. The optional AI runs in your browser or on your own computer through Ollama, so your finances are not sent to an AI company.",
+    a: "Your data is only visible to your account. The optional AI can run fully on your device, so nothing leaves your phone. If you pick cloud mode instead, your question and a short money summary are sent to the AI provider to answer it.",
   },
   {
     q: "Do I need an email to sign up?",

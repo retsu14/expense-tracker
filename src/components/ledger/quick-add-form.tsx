@@ -14,6 +14,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { centavosToInput, formatPeso } from "@/lib/money";
 import { isNetworkError, offlineQueue } from "@/lib/offline-queue";
 import { cn } from "@/lib/utils";
+import { useSheetAutoFocus } from "@/lib/use-sheet-autofocus";
 import type { EntryDraft } from "@/modules/assistant/domain/entry-parser";
 import { evaluateAmount, isExpression } from "@/modules/ledger/domain/amount-expression";
 import type { TransactionKind } from "@/modules/ledger/domain/transaction";
@@ -47,6 +48,7 @@ export function QuickAddForm({
   userId: string;
   onDone: () => void;
 }) {
+  const sheetFocus = useSheetAutoFocus();
   const editing = ctx.transaction;
   const [kind, setKind] = useState<TransactionKind>(editing?.kind ?? "expense");
   const [amount, setAmount] = useState(editing ? centavosToInput(editing.amount) : "");
@@ -95,7 +97,7 @@ export function QuickAddForm({
   const insertOperator = (op: string) => {
     const symbol = op === "−" ? "-" : op === "×" ? "*" : op === "÷" ? "/" : op;
     setAmount((a) => (a && !/[-+*/]$/.test(a) ? a + symbol : a));
-    amountRef.current?.focus();
+    amountRef.current?.focus({ preventScroll: true });
   };
 
   const suggest = () => {
@@ -130,7 +132,7 @@ export function QuickAddForm({
         if (id) setCategoryId(id);
       });
     }
-    if (!d.amount) amountRef.current?.focus();
+    if (!d.amount) amountRef.current?.focus({ preventScroll: true });
   };
 
   const payload = () => ({
@@ -372,7 +374,7 @@ export function QuickAddForm({
               id="qa-amount"
               inputMode="decimal"
               autoComplete="off"
-              autoFocus
+              autoFocus={sheetFocus}
               placeholder="0"
               value={amount}
               aria-invalid={err("amount") ? true : undefined}
@@ -532,7 +534,7 @@ export function QuickAddForm({
             onChange={(e) => {
               if (e.target.value) setDate(e.target.value);
             }}
-            className="h-10 min-w-0 flex-1 rounded-full border border-border bg-surface-2 px-3 text-body-sm text-fg"
+            className="h-10 min-w-0 flex-1 rounded-full border border-border bg-surface-2 px-3 text-body text-fg"
           />
         </div>
         {err("date") && <p className="text-body-sm text-expense">{err("date")}</p>}
