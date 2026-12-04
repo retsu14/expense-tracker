@@ -12,8 +12,10 @@ import { useFormAction } from "@/components/forms/use-form-action";
 import { Button } from "@/components/ui/button";
 import { ResponsiveModal } from "@/components/ui/responsive-modal";
 import { regenerateRecoveryCodesAction } from "@/modules/identity/presentation/actions";
+import { useSheetAutoFocus } from "@/lib/use-sheet-autofocus";
 
 function RegenerateFlow({ username, onDone }: { username: string; onDone: () => void }) {
+  const sheetFocus = useSheetAutoFocus();
   const { state, formProps, pending, fieldError, formError } = useFormAction(
     regenerateRecoveryCodesAction,
   );
@@ -32,7 +34,12 @@ function RegenerateFlow({ username, onDone }: { username: string; onDone: () => 
     <form {...formProps} className="grid gap-4" noValidate>
       {formError && <FormAlert>{formError}</FormAlert>}
       <Field id="confirm-password" label="Confirm your password" error={fieldError("password")}>
-        <PasswordInput name="password" autoComplete="current-password" required autoFocus />
+        <PasswordInput
+          name="password"
+          autoComplete="current-password"
+          required
+          autoFocus={sheetFocus}
+        />
       </Field>
       <SubmitButton pending={pending} pendingLabel="Generating…">
         Generate new codes

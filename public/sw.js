@@ -1,7 +1,9 @@
-const VERSION = "oink-v1";
+// bump when this file or the precache list changes
+const VERSION = "oink-v2";
 const STATIC_CACHE = `${VERSION}-static`;
 const SHELL_CACHE = `${VERSION}-shell`;
 const OFFLINE_URL = "/offline";
+const STATIC_LIMIT = 150;
 const PRECACHE = [
   OFFLINE_URL,
   "/icons/icon-192.png",
@@ -23,7 +25,13 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((k) => !k.startsWith(VERSION)).map((k) => caches.delete(k))),
+        // only our own old caches: never other caches on this origin, such as
+        // the on-device AI model weights (webllm/model, webllm/config, webllm/wasm)
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith("oink-") && !k.startsWith(VERSION))
+            .map((k) => caches.delete(k)),
+        ),
       )
       .then(() => self.clients.claim()),
   );
@@ -32,13 +40,21 @@ self.addEventListener("activate", (event) => {
 const isStaticAsset = (url) =>
   url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/");
 
+async function trim(cache) {
+  const keys = await cache.keys();
+  await Promise.all(
+    keys.slice(0, Math.max(0, keys.length - STATIC_LIMIT)).map((k) => cache.delete(k)),
+  );
+}
+
 async function cacheFirst(request) {
   const cached = await caches.match(request);
   if (cached) return cached;
   const response = await fetch(request);
   if (response.ok) {
     const cache = await caches.open(STATIC_CACHE);
-    cache.put(request, response.clone());
+    await cache.put(request, response.clone());
+    void trim(cache);
   }
   return response;
 }

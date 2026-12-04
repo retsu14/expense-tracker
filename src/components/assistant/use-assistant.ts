@@ -2,9 +2,9 @@
 
 import { useCallback, useMemo } from "react";
 
-import { findWebllm, ollamaLabel } from "@/modules/assistant/domain/models";
+import { findWebllm } from "@/modules/assistant/domain/models";
 import type { AssistantProvider } from "@/modules/assistant/domain/prompts";
-import { ollamaProvider, warmUpOllama } from "@/modules/assistant/infrastructure/ollama";
+import { cloudProvider } from "@/modules/assistant/infrastructure/cloud";
 import {
   isModelCached,
   isModelLoaded,
@@ -19,18 +19,17 @@ export function useAssistant() {
   const enabled = useAssistantStore((s) => s.enabled);
   const kind = useAssistantStore((s) => s.provider);
   const webllmModel = useAssistantStore((s) => s.webllmModel);
-  const ollamaUrl = useAssistantStore((s) => s.ollamaUrl);
-  const ollamaModel = useAssistantStore((s) => s.ollamaModel);
   const loading = useAiLoading((s) => s.loading);
   const setLoading = useAiLoading((s) => s.setLoading);
 
-  const model = kind === "webllm" ? webllmModel : ollamaModel;
-  const known = kind === "ollama" || findWebllm(model) !== undefined;
-  const ready = mounted && enabled && model !== null && known;
+  const cloud = kind === "cloud";
+  const model = cloud ? null : webllmModel;
+  const ready = mounted && enabled && (cloud || findWebllm(model) !== undefined);
 
   const provider = useMemo<AssistantProvider | null>(() => {
-    if (!ready || !model) return null;
-    if (kind === "ollama") return ollamaProvider(ollamaUrl, model);
+    if (!ready) return null;
+    if (cloud) return cloudProvider();
+    if (!model) return null;
     const inner = webllmProvider(model, (p) => {
       setLoading(p.progress >= 1 ? null : p);
     });
@@ -40,18 +39,13 @@ export function useAssistant() {
           setLoading(null);
         }),
     };
-  }, [ready, kind, model, ollamaUrl, setLoading]);
+  }, [ready, cloud, model, setLoading]);
 
-  const label =
-    kind === "webllm" ? (findWebllm(model)?.label ?? "Local model") : ollamaLabel(model ?? "");
+  const label = cloud ? "Cloud AI" : (findWebllm(model)?.label ?? "Local model");
 
   // load the model before the first question so replies start sooner
   const warmUp = useCallback(() => {
-    if (!ready || !model) return;
-    if (kind === "ollama") {
-      void warmUpOllama(ollamaUrl, model);
-      return;
-    }
+    if (!ready || cloud || !model) return;
     if (isModelLoaded(model)) return;
     void isModelCached(model).then((cached) => {
       if (!cached) return;
@@ -63,7 +57,7 @@ export function useAssistant() {
           setLoading(null);
         });
     });
-  }, [ready, model, kind, ollamaUrl, setLoading]);
+  }, [ready, cloud, model, setLoading]);
 
   return { mounted, ready, provider, kind, model, label, loading, warmUp };
 }

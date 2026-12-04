@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { ResponsiveModal } from "@/components/ui/responsive-modal";
 import { Switch } from "@/components/ui/switch";
 import { clearPin, hasPin, isValidPin, setPin, verifyPin } from "@/lib/app-lock";
+import { useSheetAutoFocus } from "@/lib/use-sheet-autofocus";
 
 let version = 0;
 const listeners = new Set<() => void>();
@@ -19,6 +20,7 @@ const bump = () => {
 };
 
 export function AppLockSettings({ userId }: { userId: string }) {
+  const sheetFocus = useSheetAutoFocus();
   const enabled = useSyncExternalStore(
     (cb) => {
       listeners.add(cb);
@@ -109,7 +111,7 @@ export function AppLockSettings({ userId }: { userId: string }) {
               type="password"
               inputMode="numeric"
               autoComplete="off"
-              autoFocus
+              autoFocus={sheetFocus}
               value={pin}
               onChange={(e) => {
                 setPinValue(digits(e.target.value));

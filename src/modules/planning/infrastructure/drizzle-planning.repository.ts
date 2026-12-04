@@ -69,8 +69,9 @@ const toDebt = (r: typeof debts.$inferSelect): Debt => ({
 });
 
 export function drizzlePlanningRepository(db: Db): PlanningRepository {
+  // Payments whose transaction sits in the Trash don't count; payments without a transaction do.
   const paidSql =
-    sql<number>`coalesce((select sum(p.amount) from debt_payments p where p.debt_id = ${sql.raw('"debts"."id"')}), 0)`.mapWith(
+    sql<number>`coalesce((select sum(p.amount) from debt_payments p where p.debt_id = ${sql.raw('"debts"."id"')} and not exists (select 1 from transactions t where t.id = p.transaction_id and t.deleted_at is not null)), 0)`.mapWith(
       Number,
     );
   const savedSql =

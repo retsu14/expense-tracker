@@ -25,6 +25,7 @@ import type { Category } from "@/modules/ledger/domain/category";
 import type { LedgerRepository, NewTransaction } from "@/modules/ledger/domain/ports";
 import type { Transaction, TransactionView } from "@/modules/ledger/domain/transaction";
 import type { ResolvedFilter } from "@/modules/ledger/domain/transaction-query";
+import { debtPayments } from "@/modules/planning/infrastructure/planning.schema";
 import type { Db } from "@/shared/db/client";
 
 import {
@@ -161,6 +162,31 @@ export function drizzleLedgerRepository(db: Db): LedgerRepository {
       .leftJoin(categories, eq(categories.id, transactions.categoryId));
 
   const where = filterConditions;
+
+  /**
+   * Delete trashed transactions for good. Debt payments recorded by them go too: the FK is
+   * ON DELETE SET NULL, and a payment with no transaction counts toward the debt, so it would
+   * otherwise count again after being excluded while its transaction sat in the Trash.
+   */
+  const purge = (userId: string, condition: SQL | undefined) =>
+    db.transaction(async (tx) => {
+      await tx
+        .delete(debtPayments)
+        .where(
+          and(
+            eq(debtPayments.userId, userId),
+            inArray(
+              debtPayments.transactionId,
+              tx.select({ id: transactions.id }).from(transactions).where(condition),
+            ),
+          ),
+        );
+      const rows = await tx
+        .delete(transactions)
+        .where(condition)
+        .returning({ id: transactions.id });
+      return rows.length;
+    });
 
   return {
     async getSettings(userId) {
@@ -368,7 +394,12 @@ export function drizzleLedgerRepository(db: Db): LedgerRepository {
           and(
             eq(transactions.userId, userId),
             isNull(transactions.deletedAt),
-            or(inArray(transactions.id, ids), inArray(transactions.linkedId, ids)),
+            // A transfer fee (linkedId set) is only trashed together with its transfer;
+            // the Trash hides fee rows, so one deleted alone could never be restored.
+            or(
+              and(inArray(transactions.id, ids), isNull(transactions.linkedId)),
+              inArray(transactions.linkedId, ids),
+            ),
           ),
         )
         .returning({ id: transactions.id });
@@ -392,32 +423,26 @@ export function drizzleLedgerRepository(db: Db): LedgerRepository {
     },
 
     async purgeDeleted(userId, before) {
-      const rows = await db
-        .delete(transactions)
-        .where(
-          and(
-            eq(transactions.userId, userId),
-            isNotNull(transactions.deletedAt),
-            lt(transactions.deletedAt, before),
-          ),
-        )
-        .returning({ id: transactions.id });
-      return rows.length;
+      return purge(
+        userId,
+        and(
+          eq(transactions.userId, userId),
+          isNotNull(transactions.deletedAt),
+          lt(transactions.deletedAt, before),
+        ),
+      );
     },
 
     async purgeIds(userId, ids) {
       if (!ids.length) return 0;
-      const rows = await db
-        .delete(transactions)
-        .where(
-          and(
-            eq(transactions.userId, userId),
-            isNotNull(transactions.deletedAt),
-            or(inArray(transactions.id, ids), inArray(transactions.linkedId, ids)),
-          ),
-        )
-        .returning({ id: transactions.id });
-      return rows.length;
+      return purge(
+        userId,
+        and(
+          eq(transactions.userId, userId),
+          isNotNull(transactions.deletedAt),
+          or(inArray(transactions.id, ids), inArray(transactions.linkedId, ids)),
+        ),
+      );
     },
 
     async list(userId, filter, cursor, limit) {

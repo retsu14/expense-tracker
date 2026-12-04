@@ -13,6 +13,8 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { formatPeso } from "@/lib/money";
 import {
   type DateFormat,
+  type Delimiter,
+  detectDelimiter,
   guessMapping,
   mapRows,
   parseCsv,
@@ -33,6 +35,8 @@ export function ImportWizard({ accounts }: { accounts: { id: string; name: strin
   const [amount, setAmount] = useState(1);
   const [note, setNote] = useState<number | null>(null);
   const [category, setCategory] = useState<number | null>(null);
+  const [type, setType] = useState<number | null>(null);
+  const [delimiter, setDelimiter] = useState<Delimiter>(",");
   const [dateFormat, setDateFormat] = useState<DateFormat>("ymd");
   const [sign, setSign] = useState<SignMode>("negative_is_expense");
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
@@ -43,8 +47,9 @@ export function ImportWizard({ accounts }: { accounts: { id: string; name: strin
   const header = rows[0] ?? [];
   const columns = header.map((h, i) => (hasHeader && h ? h : `Column ${i + 1}`));
   const mapped = useMemo(
-    () => mapRows(rows, { date, amount, note, category, dateFormat, sign }, hasHeader),
-    [rows, date, amount, note, category, dateFormat, sign, hasHeader],
+    () =>
+      mapRows(rows, { date, amount, note, category, type, dateFormat, sign, delimiter }, hasHeader),
+    [rows, date, amount, note, category, type, dateFormat, sign, delimiter, hasHeader],
   );
 
   const onFile = async (file: File) => {
@@ -54,7 +59,8 @@ export function ImportWizard({ accounts }: { accounts: { id: string; name: strin
       setError("That file is too big. Keep it under 2 MB.");
       return;
     }
-    const parsed = parseCsv(await file.text());
+    const text = await file.text();
+    const parsed = parseCsv(text);
     if (parsed.length < 2) {
       setError("That file doesn't look like a CSV with transactions.");
       return;
@@ -62,10 +68,12 @@ export function ImportWizard({ accounts }: { accounts: { id: string; name: strin
     const guess = guessMapping(parsed[0] ?? []);
     setRows(parsed);
     setFileName(file.name);
+    setDelimiter(detectDelimiter(text));
     setDate(guess.date ?? 0);
     setAmount(guess.amount ?? 1);
     setNote(guess.note ?? null);
     setCategory(guess.category ?? null);
+    setType(guess.type ?? null);
     const sample = parsed[1]?.[guess.date ?? 0] ?? "";
     setDateFormat(/^\d{4}/.test(sample) ? "ymd" : "dmy");
   };
@@ -74,24 +82,34 @@ export function ImportWizard({ accounts }: { accounts: { id: string; name: strin
     setError(null);
     const total: Result = { imported: 0, duplicates: 0, failed: [] };
     setProgress(0);
-    for (let i = 0; i < mapped.parsed.length; i += BATCH) {
-      const res = await importTransactionsAction({
-        accountId,
-        rows: mapped.parsed.slice(i, i + BATCH),
-      });
-      if (!res.ok) {
-        setError(res.error.message);
-        setProgress(null);
-        return;
+    try {
+      for (let i = 0; i < mapped.parsed.length; i += BATCH) {
+        const res = await importTransactionsAction({
+          accountId,
+          rows: mapped.parsed.slice(i, i + BATCH),
+        });
+        if (!res.ok) {
+          setError(res.error.message);
+          return;
+        }
+        total.imported += res.data.imported;
+        total.duplicates += res.data.duplicates;
+        total.failed.push(...res.data.failed);
+        setProgress(Math.min(mapped.parsed.length, i + BATCH));
       }
-      total.imported += res.data.imported;
-      total.duplicates += res.data.duplicates;
-      total.failed.push(...res.data.failed);
-      setProgress(Math.min(mapped.parsed.length, i + BATCH));
+      setResult(total);
+      toast.success(`Imported ${total.imported} transactions 🐷`);
+    } catch {
+      // Network drop or server crash mid-import. Re-running is safe: rows already saved
+      // are recognised by their import key and skipped as duplicates.
+      toast.error(
+        total.imported > 0
+          ? `Import stopped after ${total.imported} transactions. Try again to finish.`
+          : "Couldn't import. Check your connection and try again.",
+      );
+    } finally {
+      setProgress(null);
     }
-    setProgress(null);
-    setResult(total);
-    toast.success(`Imported ${total.imported} transactions 🐷`);
   };
 
   const colSelect = (
@@ -209,6 +227,7 @@ export function ImportWizard({ accounts }: { accounts: { id: string; name: strin
               })}
               {colSelect("map-note", "Description", note, setNote, true)}
               {colSelect("map-category", "Category (optional)", category, setCategory, true)}
+              {colSelect("map-type", "Type: expense / income (optional)", type, setType, true)}
               <div className="grid gap-1.5">
                 <Label htmlFor="map-format">Date format</Label>
                 <NativeSelect
@@ -266,6 +285,8 @@ export function ImportWizard({ accounts }: { accounts: { id: string; name: strin
             <h2 className="text-h3">
               Preview · {mapped.parsed.length} ready
               {mapped.errors.length > 0 && `, ${mapped.errors.length} skipped`}
+              {mapped.transfers > 0 &&
+                `, ${mapped.transfers} ${mapped.transfers === 1 ? "transfer" : "transfers"} skipped`}
             </h2>
             <div className="overflow-x-auto">
               <table className="w-full text-body-sm">

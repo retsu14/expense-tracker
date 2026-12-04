@@ -92,6 +92,17 @@ export function evaluateAmount(input: string): number | null {
   return centavos;
 }
 
+/** Like evaluateAmount but keeps the sign and allows zero (e.g. opening balances: "-100+50" → -5000). */
+export function evaluateSignedAmount(input: string): number | null {
+  const tokens = tokenize(input);
+  if (!tokens || tokens.length === 0) return null;
+  const value = parse(tokens);
+  if (value === null || !Number.isFinite(value)) return null;
+  const centavos = Math.round(value * 100);
+  if (Math.abs(centavos) > MAX_AMOUNT_CENTAVOS) return null;
+  return centavos === 0 ? 0 : centavos;
+}
+
 export function isExpression(input: string) {
   return /\d\s*[-+*/x×÷]\s*[\d(]/i.test(input);
 }

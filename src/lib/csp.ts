@@ -12,13 +12,11 @@ export function buildCsp(nonce: string, dev: boolean) {
     "style-src": ["'self'", "'unsafe-inline'"],
     "img-src": ["'self'", "blob:", "data:", "https:"],
     "font-src": ["'self'", "data:"],
-    // https: covers R2 uploads and WebLLM model downloads; localhost covers Ollama
+    // https: covers R2 uploads and WebLLM model downloads
     "connect-src": [
       "'self'",
       "https:",
-      "http://localhost:*",
-      "http://127.0.0.1:*",
-      ...(dev ? ["ws:"] : []),
+      ...(dev ? ["http://localhost:*", "http://127.0.0.1:*", "ws:"] : []),
     ],
     "worker-src": ["'self'", "blob:"],
     "manifest-src": ["'self'"],

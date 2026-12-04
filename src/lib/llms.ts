@@ -7,7 +7,7 @@ const FACTS = [
   "Sign-up: username and password only, no email; one-time recovery codes",
   "Works offline: entries sync when back online",
   "Wallets: cash, GCash, Maya, banks and cards (entered manually or imported from CSV; no bank login)",
-  "Optional AI: runs in the browser (WebLLM) or on the user's computer (Ollama); data stays on device",
+  "Optional free AI: runs on-device in the browser (WebLLM, data stays on device) or through a free cloud model (opt-in)",
   "Export: CSV and full JSON backup; account deletion anytime",
 ];
 

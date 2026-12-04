@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
-import { DEFAULT_OLLAMA_URL, type ProviderKind } from "@/modules/assistant/domain/models";
+import { type ProviderKind, migrateAssistantPrefs } from "@/modules/assistant/domain/models";
 
 export type StoredMessage = {
   id: string;
@@ -14,8 +14,6 @@ type Prefs = {
   enabled: boolean;
   provider: ProviderKind;
   webllmModel: string | null;
-  ollamaUrl: string;
-  ollamaModel: string | null;
 };
 
 type AssistantState = Prefs & {
@@ -36,8 +34,6 @@ export const useAssistantStore = create<AssistantState>()(
       enabled: false,
       provider: "webllm",
       webllmModel: null,
-      ollamaUrl: DEFAULT_OLLAMA_URL,
-      ollamaModel: null,
       owner: null,
       messages: [],
       update: (patch) => {
@@ -59,7 +55,9 @@ export const useAssistantStore = create<AssistantState>()(
     {
       name: "oink-assistant",
       storage: createJSONStorage(() => localStorage),
-      version: 1,
+      version: 2,
+      migrate: (persisted, version) =>
+        migrateAssistantPrefs(persisted, version) as Partial<AssistantState>,
     },
   ),
 );

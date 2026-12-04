@@ -1,4 +1,15 @@
-export type ProviderKind = "webllm" | "ollama";
+export type ProviderKind = "webllm" | "cloud";
+
+// persisted assistant prefs: v1 had an Ollama provider, removed in v2 (those users move to cloud)
+export function migrateAssistantPrefs(persisted: unknown, version: number) {
+  const state = { ...(persisted as Record<string, unknown> | null) };
+  if (version < 2) {
+    if (state.provider === "ollama") state.provider = "cloud";
+    delete state.ollamaUrl;
+    delete state.ollamaModel;
+  }
+  return state;
+}
 
 export type Speed = "fastest" | "fast" | "balanced" | "smart";
 
@@ -11,16 +22,6 @@ export type WebllmModel = {
   speed: Speed;
   note: string;
   forPhone: boolean;
-};
-
-export type OllamaModel = {
-  name: string;
-  label: string;
-  sizeGB: number;
-  ramGB: number;
-  speed: Speed;
-  note: string;
-  recommended?: boolean;
 };
 
 // display names are tiers on purpose; ids stay internal
@@ -67,45 +68,20 @@ export const WEBLLM_MODELS: WebllmModel[] = [
   },
 ];
 
-export const OLLAMA_MODELS: OllamaModel[] = [
-  {
-    name: "qwen2.5:3b",
-    label: "Balanced · 3B",
-    sizeGB: 1.9,
-    ramGB: 4,
-    speed: "balanced",
-    note: "Best for most computers.",
-    recommended: true,
-  },
-  {
-    name: "qwen2.5:1.5b",
-    label: "Fast · 1.5B",
-    sizeGB: 1.0,
-    ramGB: 2,
-    speed: "fast",
-    note: "Quickest replies on older laptops.",
-  },
-  {
-    name: "qwen2.5:7b",
-    label: "Smart · 7B",
-    sizeGB: 4.7,
-    ramGB: 8,
-    speed: "smart",
-    note: "Best answers. Needs 8 GB+ RAM.",
-  },
-];
-
 export const LEGACY_WEBLLM = [
   "gemma-2-2b-it",
   "Phi-3.5-mini-instruct",
   "SmolLM2-360M-Instruct",
 ].flatMap((base) => [`${base}-q4f16_1-MLC`, `${base}-q4f32_1-MLC`]);
 
-export const ollamaLabel = (name: string) =>
-  OLLAMA_MODELS.find((m) => m.name === name || `${m.name}:latest` === name)?.label ?? name;
-
 export const webllmId = (m: WebllmModel, f16: boolean) =>
   f16 ? m.id : m.id.replace("q4f16_1", "q4f32_1");
+
+// the same model in both weight formats, preferred format first
+export const webllmVariants = (m: WebllmModel, f16: boolean) => [
+  webllmId(m, f16),
+  webllmId(m, !f16),
+];
 
 export const findWebllm = (id: string | null) =>
   id ? WEBLLM_MODELS.find((m) => m.id === id || webllmId(m, false) === id) : undefined;
@@ -121,22 +97,6 @@ export function recommendedWebllm(isPhone: boolean, deviceMemoryGB: number | nul
   if (deviceMemoryGB !== null && deviceMemoryGB <= 3) return WEBLLM_MODELS[2] ?? WEBLLM_MODELS[0];
   return WEBLLM_MODELS.find((m) => m.forPhone === isPhone) ?? WEBLLM_MODELS[0];
 }
-
-export const DEFAULT_OLLAMA_URL = "http://localhost:11434";
-
-export function normalizeOllamaUrl(input: string): string | null {
-  const raw = input.trim() || DEFAULT_OLLAMA_URL;
-  try {
-    const url = new URL(raw.includes("://") ? raw : `http://${raw}`);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    return url.origin;
-  } catch {
-    return null;
-  }
-}
-
-export const isValidOllamaName = (name: string) =>
-  /^[a-z0-9][a-z0-9._\-/]{0,79}(:[a-z0-9._-]{1,40})?$/i.test(name.trim());
 
 export function formatBytes(bytes: number) {
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;

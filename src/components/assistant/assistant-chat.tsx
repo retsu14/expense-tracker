@@ -98,7 +98,7 @@ function Suggestions({ compact, onPick }: { compact: boolean; onPick: (s: string
 }
 
 export function AssistantChat({ userId, pigName }: { userId: string; pigName: string }) {
-  const { mounted, ready, provider, label, loading, warmUp } = useAssistant();
+  const { mounted, ready, provider, kind, label, loading, warmUp } = useAssistant();
   const messages = useAssistantStore((s) => s.messages);
   const { ensureOwner, push, clearChat } = useAssistantStore.getState();
   const { snapshot, error } = useSnapshot();
@@ -107,6 +107,9 @@ export function AssistantChat({ userId, pigName }: { userId: string; pigName: st
   const [stream, setStream] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  // follow new text only while the reader is already at the bottom, so the
+  // page doesn't yank away from what they're reading or typing
+  const stick = useRef(true);
 
   useEffect(() => {
     ensureOwner(userId);
@@ -117,7 +120,18 @@ export function AssistantChat({ userId, pigName }: { userId: string; pigName: st
   }, [warmUp]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
+    const onScroll = () => {
+      const root = document.documentElement;
+      stick.current = window.innerHeight + window.scrollY >= root.scrollHeight - 160;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (stick.current) endRef.current?.scrollIntoView({ block: "end" });
   }, [messages, stream]);
 
   useEffect(
@@ -138,7 +152,7 @@ export function AssistantChat({ userId, pigName }: { userId: string; pigName: st
           </div>
           <h2 className="text-h3">Give {pigName} a brain</h2>
           <p className="max-w-md text-body-sm text-fg-muted">
-            Turn on AI to chat about your money. It stays on your device.
+            Turn on AI to chat about your money. It&apos;s free, on your device or in the cloud.
           </p>
           <Button asChild>
             <Link href="/settings#ai">
@@ -165,6 +179,7 @@ export function AssistantChat({ userId, pigName }: { userId: string; pigName: st
     setInput("");
     setBusy(true);
     setStream("");
+    stick.current = true;
     const history = chatWindow(
       useAssistantStore
         .getState()
@@ -219,7 +234,9 @@ export function AssistantChat({ userId, pigName }: { userId: string; pigName: st
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-caption text-fg-muted">Using {label} · private, on your device</p>
+        <p className="text-caption text-fg-muted">
+          Using {label} · {kind === "cloud" ? "free cloud AI" : "private, on your device"}
+        </p>
         {messages.length > 0 && (
           <Button
             variant="ghost"
@@ -252,7 +269,7 @@ export function AssistantChat({ userId, pigName }: { userId: string; pigName: st
       {!busy && <Suggestions compact={messages.length > 0} onPick={(s) => void send(s)} />}
 
       <form
-        className="sticky bottom-24 flex items-end gap-2 rounded-xl border border-border bg-surface p-2 shadow-sm md:bottom-4"
+        className="sticky bottom-24 flex items-end gap-2 rounded-xl border border-border bg-surface p-2 shadow-sm md:bottom-4 typing:bottom-2"
         onSubmit={(e) => {
           e.preventDefault();
           void send(input);

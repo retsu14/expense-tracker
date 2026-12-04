@@ -35,6 +35,12 @@ export function toYmd(date: Date, tz: string): Ymd {
   return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
 }
 
+/** Time of day as "HH:MM" in the given zone. */
+export function toHm(date: Date, tz: string) {
+  const p = partsIn(date, tz);
+  return `${pad(p.hour)}:${pad(p.minute)}`;
+}
+
 export function isYmd(value: string): value is Ymd {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const d = new Date(`${value}T00:00:00Z`);

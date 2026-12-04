@@ -6,7 +6,7 @@ import type { NewTransaction } from "@/modules/ledger/domain/ports";
 import { extractTags, NOTE_MAX } from "@/modules/ledger/domain/transaction";
 import { filterToParams, parseFilterParams } from "@/modules/ledger/domain/transaction-query";
 import { DomainError, err, ok, type Result } from "@/shared/kernel/result";
-import { toYmd, zonedDateTime } from "@/shared/kernel/time";
+import { isYmd, toYmd, zonedDateTime } from "@/shared/kernel/time";
 import { parse } from "@/shared/validation";
 
 import type { LedgerDeps } from "./deps";
@@ -46,7 +46,10 @@ export async function ensureSystemCategory(
 
 const splitInput = z.object({
   accountId: z.uuid("Pick a wallet."),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine(isYmd, "Pick a valid date."),
   note: z.string().trim().max(NOTE_MAX).default(""),
   idempotencyKey: z.string().min(8).max(64),
   parts: z
@@ -178,7 +181,10 @@ const importInput = z.object({
     .array(
       z.object({
         line: z.number().int(),
-        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        date: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .refine(isYmd, "Pick a valid date."),
         kind: z.enum(["expense", "income"]),
         amount: z.number().int().positive().max(10_000_000_000),
         note: z.string().max(NOTE_MAX),

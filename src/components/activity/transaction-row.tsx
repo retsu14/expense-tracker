@@ -42,6 +42,8 @@ export function TransactionRow({
       ? `Transfer · ${tx.accountName} → ${tx.toAccountName ?? "?"}`
       : `${tx.categoryName ?? "Uncategorized"} · ${tx.accountName}${tx.splitGroup ? " · Split" : ""}`;
   const selectable = selecting && !tx.linkedId && tx.kind !== "transfer";
+  // Transfer fees are deleted with their transfer, never on their own.
+  const deletable = !tx.linkedId;
 
   return (
     <li className="relative overflow-hidden">
@@ -53,14 +55,14 @@ export function TransactionRow({
         <Trash2 className="size-5" />
       </m.div>
       <m.div
-        drag={selecting ? false : "x"}
+        drag={selecting || !deletable ? false : "x"}
         dragDirectionLock
         dragConstraints={{ left: SWIPE_DELETE * 1.4, right: 0 }}
         dragElastic={{ left: 0.2, right: 0 }}
         dragSnapToOrigin
         style={{ x }}
         onDragEnd={(_, info) => {
-          if (info.offset.x < SWIPE_DELETE) onDelete();
+          if (deletable && info.offset.x < SWIPE_DELETE) onDelete();
         }}
         className={cn(
           "group relative flex items-center gap-3 bg-surface px-4 py-3 max-xs:gap-2 max-xs:px-3",
@@ -111,7 +113,7 @@ export function TransactionRow({
             className="shrink-0 font-semibold max-xs:text-body-sm"
           />
         </button>
-        {!selecting && (
+        {!selecting && deletable && (
           <button
             type="button"
             onClick={onDelete}

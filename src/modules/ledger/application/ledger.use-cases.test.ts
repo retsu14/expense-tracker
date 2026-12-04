@@ -71,8 +71,10 @@ function fakeDeps() {
       return Promise.resolve();
     },
     softDelete: (_u, ids, at) => {
+      // Mirrors the Drizzle repo: a fee row is only trashed through its transfer.
       const hit = txs.filter(
-        (t) => !t.deletedAt && (ids.includes(t.id) || ids.includes(t.linkedId ?? "")),
+        (t) =>
+          !t.deletedAt && ((ids.includes(t.id) && !t.linkedId) || ids.includes(t.linkedId ?? "")),
       );
       hit.forEach((t) => (t.deletedAt = at));
       return Promise.resolve(hit.length);
@@ -226,5 +228,160 @@ describe("transactions", () => {
     const { deps, categories } = await onboarded();
     const fees = categories.find((c) => c.system === "fees")?.id ?? "";
     expect((await setCategoryArchived(deps, USER, fees, true)).ok).toBe(false);
+  });
+});
+
+describe("editing transactions", () => {
+  const transfer = (cash: string, gcash: string, date: string) => ({
+    kind: "transfer",
+    amount: "500",
+    accountId: cash,
+    toAccountId: gcash,
+    fee: "10",
+    date,
+  });
+
+  it("keeps the original time when the date is unchanged, and its time of day when it moves", async () => {
+    const { deps, txs, cash, gcash } = await onboarded();
+    const res = await createTransaction(deps, USER, {
+      ...transfer(cash, gcash, "2026-03-10"),
+      time: "08:15",
+    });
+    if (!res.ok) throw res.error;
+    const original = txs[0]?.occurredAt;
+    expect(original?.toISOString()).toBe("2026-03-10T00:15:00.000Z"); // 08:15 Manila
+
+    await updateTransaction(deps, USER, res.value.id, {
+      ...transfer(cash, gcash, "2026-03-10"),
+      amount: "600",
+    });
+    expect(txs[0]?.occurredAt).toEqual(original);
+    expect(txs[1]?.occurredAt).toEqual(original);
+
+    await updateTransaction(deps, USER, res.value.id, transfer(cash, gcash, "2026-03-12"));
+    expect(txs[0]?.occurredAt.toISOString()).toBe("2026-03-12T00:15:00.000Z");
+    expect(txs[1]?.occurredAt.toISOString()).toBe("2026-03-12T00:15:00.000Z");
+
+    await updateTransaction(deps, USER, res.value.id, {
+      ...transfer(cash, gcash, "2026-03-12"),
+      time: "19:30",
+    });
+    expect(txs[0]?.occurredAt.toISOString()).toBe("2026-03-12T11:30:00.000Z");
+  });
+
+  it("keeps the split group of an edited split part", async () => {
+    const { deps, txs, cash, food } = await onboarded();
+    const res = await createTransaction(deps, USER, {
+      kind: "expense",
+      amount: "100",
+      accountId: cash,
+      categoryId: food,
+      date: "2026-03-15",
+    });
+    if (!res.ok) throw res.error;
+    const row = txs[0];
+    if (!row) throw new Error("missing row");
+    row.splitGroup = "00000000-0000-7000-8000-00000000abcd";
+    await updateTransaction(deps, USER, res.value.id, {
+      kind: "expense",
+      amount: "120",
+      accountId: cash,
+      categoryId: food,
+      date: "2026-03-15",
+    });
+    expect(row).toMatchObject({
+      amount: 12000,
+      splitGroup: "00000000-0000-7000-8000-00000000abcd",
+    });
+  });
+
+  it("won't trash a transfer fee on its own, and editing the transfer restores a trashed fee", async () => {
+    const { deps, txs, cash, gcash } = await onboarded();
+    const res = await createTransaction(deps, USER, transfer(cash, gcash, "2026-03-15"));
+    if (!res.ok) throw res.error;
+    const fee = txs[1];
+    if (!fee) throw new Error("missing fee");
+    expect(await deleteTransactions(deps, USER, [fee.id])).toEqual({ ok: true, value: 0 });
+    expect(fee.deletedAt).toBeNull();
+
+    fee.deletedAt = new Date("2026-03-15T05:00:00Z"); // trashed by an older client
+    await updateTransaction(deps, USER, res.value.id, {
+      ...transfer(cash, gcash, "2026-03-15"),
+      fee: "20",
+    });
+    expect(fee).toMatchObject({ amount: 2000, deletedAt: null });
+  });
+});
+
+describe("idempotency race", () => {
+  it("returns the existing row when a concurrent insert hits the unique key", async () => {
+    const { deps, cash, food } = await onboarded();
+    const winner = { id: "00000000-0000-7000-8000-0000000000ff" };
+    let calls = 0;
+    deps.ledger.findByIdempotencyKey = () =>
+      Promise.resolve(calls++ === 0 ? null : ({ ...winner } as never));
+    deps.ledger.applyChanges = () =>
+      Promise.reject(
+        Object.assign(new Error("Failed query"), {
+          cause: Object.assign(new Error("duplicate key"), { code: "23505" }),
+        }),
+      );
+    const res = await createTransaction(deps, USER, {
+      kind: "expense",
+      amount: "50",
+      accountId: cash,
+      categoryId: food,
+      date: "2026-03-15",
+      idempotencyKey: "key-race-1234",
+    });
+    expect(res).toEqual({ ok: true, value: { id: winner.id, duplicate: true } });
+  });
+
+  it("still throws other insert errors", async () => {
+    const { deps, cash, food } = await onboarded();
+    deps.ledger.applyChanges = () => Promise.reject(new Error("connection lost"));
+    await expect(
+      createTransaction(deps, USER, {
+        kind: "expense",
+        amount: "50",
+        accountId: cash,
+        categoryId: food,
+        date: "2026-03-15",
+        idempotencyKey: "key-race-5678",
+      }),
+    ).rejects.toThrow("connection lost");
+  });
+});
+
+describe("validation", () => {
+  it("evaluates signed opening balances as a whole expression", async () => {
+    const env = fakeDeps();
+    const res = await completeOnboarding(env.deps, USER, {
+      wallets: [
+        { name: "Card", type: "cash", openingBalance: "-100+50", color: "#8FB996" },
+        { name: "Loan", type: "cash", openingBalance: "-50-20", color: "#8FB996" },
+        { name: "Zero", type: "cash", openingBalance: "100-100", color: "#8FB996" },
+      ],
+      payday: { type: "none" },
+    });
+    if (!res.ok) throw res.error;
+    expect(env.accounts.map((a) => a.openingBalance)).toEqual([-5000, -7000, 0]);
+  });
+
+  it("rejects impossible dates and times", async () => {
+    const { deps, cash, food } = await onboarded();
+    const base = { kind: "expense", amount: "50", accountId: cash, categoryId: food };
+    for (const date of ["2026-02-31", "2026-13-01", "2026-00-10"]) {
+      const res = await createTransaction(deps, USER, { ...base, date });
+      expect(res.ok, date).toBe(false);
+    }
+    const badTime = await createTransaction(deps, USER, {
+      ...base,
+      date: "2026-03-15",
+      time: "24:00",
+    });
+    expect(badTime.ok).toBe(false);
+    const ok = await createTransaction(deps, USER, { ...base, date: "2026-02-28", time: "23:59" });
+    expect(ok.ok).toBe(true);
   });
 });

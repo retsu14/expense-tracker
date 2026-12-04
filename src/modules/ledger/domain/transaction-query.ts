@@ -1,6 +1,7 @@
 import {
   addDays,
   addMonths,
+  isYmd,
   startOfMonth,
   toYmd,
   type Ymd,
@@ -199,7 +200,7 @@ const pesos = (v: string | string[] | undefined) => {
 };
 const ymd = (v: string | string[] | undefined) => {
   const s = first(v);
-  return /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) ? s : null;
+  return isYmd(s) ? s : null; // Date.parse rolls 2026-02-31 over to March
 };
 
 export function parseFilterParams(params: Params): TransactionFilter {

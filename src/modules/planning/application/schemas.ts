@@ -1,9 +1,13 @@
 import { z } from "zod";
 
 import { CATEGORY_COLORS, CATEGORY_ICONS } from "@/modules/ledger/domain/category";
+import { isYmd } from "@/shared/kernel/time";
 
 const uuid = z.uuid("Pick an option.");
-const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a valid date.");
+const ymd = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a valid date.")
+  .refine(isYmd, "Pick a valid date.");
 const amount = z.string().trim().min(1, "Enter an amount.").max(60);
 
 export const budgetInput = z.object({

@@ -17,6 +17,7 @@ import { ResponsiveModal } from "@/components/ui/responsive-modal";
 import { Segmented } from "@/components/ui/segmented";
 import { centavosToInput, formatPeso } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { useSheetAutoFocus } from "@/lib/use-sheet-autofocus";
 import type { DebtDirection, DebtWithProgress } from "@/modules/planning/domain/debt";
 import {
   createDebtAction,
@@ -286,6 +287,7 @@ function DebtForm({
   direction: DebtDirection;
   onDone: () => void;
 }) {
+  const sheetFocus = useSheetAutoFocus();
   const [direction, setDirection] = useState<DebtDirection>(initial);
   const [person, setPerson] = useState(debt?.person ?? "");
   const [amount, setAmount] = useState(debt ? centavosToInput(debt.principal) : "");
@@ -333,7 +335,7 @@ function DebtForm({
         <Label htmlFor="d-person">{direction === "i_owe" ? "Borrowed from" : "Lent to"}</Label>
         <Input
           id="d-person"
-          autoFocus
+          autoFocus={sheetFocus}
           maxLength={40}
           placeholder="Juan"
           value={person}
@@ -400,6 +402,7 @@ function PaymentForm({
   accounts: Option[];
   onDone: () => void;
 }) {
+  const sheetFocus = useSheetAutoFocus();
   const [amount, setAmount] = useState(centavosToInput(debt.remaining));
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
   const [record, setRecord] = useState(true);
@@ -441,7 +444,7 @@ function PaymentForm({
         <Input
           id="p-amount"
           inputMode="decimal"
-          autoFocus
+          autoFocus={sheetFocus}
           value={amount}
           aria-invalid={error ? true : undefined}
           onChange={(e) => {

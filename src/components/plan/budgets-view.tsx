@@ -19,6 +19,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { centavosToInput, formatPeso } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { useSheetAutoFocus } from "@/lib/use-sheet-autofocus";
 import type {
   budgetOverview,
   budgetSuggestions,
@@ -267,6 +268,7 @@ function BudgetForm({
   hasPayday: boolean;
   onDone: () => void;
 }) {
+  const sheetFocus = useSheetAutoFocus();
   const [categoryId, setCategoryId] = useState(
     item ? (item.categoryId ?? "") : allowOverall ? "" : (categories[0]?.id ?? ""),
   );
@@ -343,7 +345,7 @@ function BudgetForm({
           <Input
             id="b-amount"
             inputMode="decimal"
-            autoFocus
+            autoFocus={sheetFocus}
             placeholder="5,000"
             value={amount}
             aria-invalid={errors.amount ? true : undefined}

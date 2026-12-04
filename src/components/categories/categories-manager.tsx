@@ -14,6 +14,7 @@ import { ResponsiveModal } from "@/components/ui/responsive-modal";
 import { Segmented } from "@/components/ui/segmented";
 import { formatPeso } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { useSheetAutoFocus } from "@/lib/use-sheet-autofocus";
 import {
   type Category,
   CATEGORY_COLORS,
@@ -192,6 +193,7 @@ function CategoryForm({
   kind: CategoryKind;
   onDone: () => void;
 }) {
+  const sheetFocus = useSheetAutoFocus();
   const [name, setName] = useState(category?.name ?? "");
   const [icon, setIcon] = useState<IconName>(category?.icon ?? "circle-dollar-sign");
   const [color, setColor] = useState<string>(category?.color ?? CATEGORY_COLORS[0]);
@@ -231,7 +233,7 @@ function CategoryForm({
             id="cat-name"
             value={name}
             maxLength={30}
-            autoFocus
+            autoFocus={sheetFocus}
             onChange={(e) => {
               setName(e.target.value);
             }}
