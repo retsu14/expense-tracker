@@ -2,7 +2,7 @@
 
 import { ArrowUp, Brain, Eraser, Square } from "lucide-react";
 import Link from "next/link";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Pig } from "@/components/pig/pig";
 import { PigWithBubble } from "@/components/pig/pig-with-bubble";
@@ -10,7 +10,13 @@ import { PigMark } from "@/components/pig/pig-mark";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { chatSystemPrompt, chatWindow } from "@/modules/assistant/domain/prompts";
+import {
+  chatSystemPrompt,
+  chatWindow,
+  isClearlyOffTopic,
+  OFF_TOPIC_REPLY,
+  scopedQuestion,
+} from "@/modules/assistant/domain/prompts";
 import { ruleTips, snapshotToText } from "@/modules/assistant/domain/snapshot";
 import { cn } from "@/lib/utils";
 import { useAssistantStore, type StoredMessage } from "@/stores/assistant-store";
@@ -25,6 +31,12 @@ const SUGGESTIONS = [
   "Am I on track?",
   "Bills coming up?",
 ];
+
+// The page's real bottom: the sticky composer then sits in its own spot under the last
+// message instead of covering it (scrollIntoView on the list end put it under the composer).
+const scrollToEnd = () => {
+  window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+};
 
 function Dots() {
   return (
@@ -106,7 +118,6 @@ export function AssistantChat({ userId, pigName }: { userId: string; pigName: st
   const [busy, setBusy] = useState(false);
   const [stream, setStream] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
-  const endRef = useRef<HTMLDivElement>(null);
   // follow new text only while the reader is already at the bottom, so the
   // page doesn't yank away from what they're reading or typing
   const stick = useRef(true);
@@ -131,8 +142,22 @@ export function AssistantChat({ userId, pigName }: { userId: string; pigName: st
   }, []);
 
   useEffect(() => {
-    if (stick.current) endRef.current?.scrollIntoView({ block: "end" });
+    if (stick.current) scrollToEnd();
   }, [messages, stream]);
+
+  // The chat only renders once mounted and the AI is ready (a skeleton or setup card comes
+  // first), and the saved messages don't change then, so the effect above can't catch it.
+  // Open at the newest message whenever the chat appears; again next frame, after layout.
+  const shown = mounted && ready && provider !== null;
+  useLayoutEffect(() => {
+    if (!shown) return;
+    stick.current = true;
+    scrollToEnd();
+    const frame = requestAnimationFrame(scrollToEnd);
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [shown]);
 
   useEffect(
     () => () => {
@@ -177,9 +202,15 @@ export function AssistantChat({ userId, pigName }: { userId: string; pigName: st
     const question = text.trim().slice(0, 500);
     if (!question || busy) return;
     setInput("");
+    stick.current = true;
+    if (isClearlyOffTopic(question)) {
+      // obvious non-money request: answer at once, no model call
+      push({ id: crypto.randomUUID(), role: "user", content: question });
+      push({ id: crypto.randomUUID(), role: "assistant", content: OFF_TOPIC_REPLY });
+      return;
+    }
     setBusy(true);
     setStream("");
-    stick.current = true;
     const history = chatWindow(
       useAssistantStore
         .getState()
@@ -197,7 +228,7 @@ export function AssistantChat({ userId, pigName }: { userId: string; pigName: st
         [
           { role: "system", content: chatSystemPrompt(pigName, snapshotToText(snap)) },
           ...history,
-          { role: "user", content: question },
+          { role: "user", content: scopedQuestion(question) },
         ],
         {
           signal: ctrl.signal,
@@ -263,7 +294,6 @@ export function AssistantChat({ userId, pigName }: { userId: string; pigName: st
           <MessageList messages={messages} />
         )}
         {stream !== null && <PigBubble text={stream} />}
-        <div ref={endRef} />
       </div>
 
       {!busy && <Suggestions compact={messages.length > 0} onPick={(s) => void send(s)} />}

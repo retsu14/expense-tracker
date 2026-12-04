@@ -2,7 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import { parseEntry, type EntryContext } from "./entry-parser";
 import { findWebllm, migrateAssistantPrefs, WEBLLM_MODELS, webllmVariants } from "./models";
-import { chatWindow, mergeDrafts, parseAiEntry, renderMarkdownLite, splitBold } from "./prompts";
+import {
+  chatSystemPrompt,
+  chatWindow,
+  isClearlyOffTopic,
+  mergeDrafts,
+  OFF_TOPIC_REPLY,
+  parseAiEntry,
+  renderMarkdownLite,
+  SCOPE_RULE,
+  scopedQuestion,
+  splitBold,
+} from "./prompts";
 import { ruleTips, type AssistantSnapshot } from "./snapshot";
 
 const ctx: EntryContext = {
@@ -86,6 +97,47 @@ describe("parseEntry", () => {
 
   it("never picks system categories", () => {
     expect(parseEntry("fees 15", ctx).categoryId).toBeNull();
+  });
+});
+
+describe("chat scope", () => {
+  it("puts the scope rule and the exact decline line in the prompt and the current turn", () => {
+    const prompt = chatSystemPrompt("Oinky", "DATA");
+    expect(prompt).toContain(SCOPE_RULE);
+    expect(SCOPE_RULE).toContain(OFF_TOPIC_REPLY);
+    const turn = scopedQuestion("How am I doing?");
+    expect(turn.startsWith("How am I doing?")).toBe(true);
+    expect(turn).toContain(OFF_TOPIC_REPLY);
+  });
+
+  it("declines obvious non-money requests at once", () => {
+    for (const q of [
+      "write python code to sort a list",
+      "Can you debug this JavaScript function?",
+      "translate hello to Japanese",
+      "Write a poem about the sea",
+      "help me with my homework",
+      "create a website for my cousin",
+    ]) {
+      expect(isClearlyOffTopic(q), q).toBe(true);
+    }
+  });
+
+  it("never blocks money questions, the suggestion chips included", () => {
+    for (const q of [
+      "How am I doing?",
+      "Where can I cut back?",
+      "Can I afford ₱2,000?",
+      "Am I on track?",
+      "Bills coming up?",
+      "Can I afford a new laptop for coding?",
+      "How much did I spend on food this week?",
+      "Write a budget plan for December",
+      "how do I add a wallet in Oink",
+      "translate my spending into a weekly budget",
+    ]) {
+      expect(isClearlyOffTopic(q), q).toBe(false);
+    }
   });
 });
 
