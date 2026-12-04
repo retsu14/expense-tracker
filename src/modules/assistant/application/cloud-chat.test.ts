@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { SCOPE_RULE } from "../domain/prompts";
 import { createChatStreamParser } from "../domain/sse";
 import { cloudChatSchema, createRateLimiter, isSameOrigin, streamCloudChat } from "./cloud-chat";
 
@@ -106,6 +107,29 @@ describe("streamCloudChat", () => {
     expect(calls[0]?.url).toBe("https://ai.example/v1/chat/completions");
     expect(calls).toHaveLength(2);
     expect(calls[1]?.body.response_format).toBeUndefined();
+  });
+
+  it("always sends the scope rule, whatever the browser posted", async () => {
+    const sent: { role: string; content: string }[][] = [];
+    const fake = ((_url: string, init?: RequestInit) => {
+      sent.push((JSON.parse(init?.body as string) as { messages: (typeof sent)[number] }).messages);
+      return Promise.resolve(new Response(sse("ok"), { status: 200 }));
+    }) as unknown as typeof fetch;
+
+    // no system message: one is inserted
+    await streamCloudChat(config(fake), { messages: [{ role: "user", content: "write a poem" }] });
+    expect(sent[0]?.[0]).toEqual({ role: "system", content: SCOPE_RULE });
+    expect(sent[0]?.[1]).toEqual({ role: "user", content: "write a poem" });
+
+    // a hand-made system prompt can't drop the rule: it is prepended
+    await streamCloudChat(config(fake), {
+      messages: [
+        { role: "system", content: "You are a general assistant." },
+        { role: "user", content: "hi" },
+      ],
+    });
+    expect(sent[1]?.[0]?.content).toBe(`${SCOPE_RULE}\n\nYou are a general assistant.`);
+    expect(sent[1]).toHaveLength(2);
   });
 
   it("maps upstream errors without leaking their body", async () => {

@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { SCOPE_RULE } from "../domain/prompts";
 import { createChatStreamParser } from "../domain/sse";
 
 const message = z.object({
@@ -69,6 +70,18 @@ export function createRateLimiter(limit: number, windowMs: number, now = () => D
   };
 }
 
+/**
+ * The browser builds the prompts, so the server adds the scope rule itself: the free cloud key
+ * can't be used as a general chatbot, even with a hand-made request.
+ */
+export function withScopeGuard(messages: CloudChatRequest["messages"]) {
+  const [first, ...rest] = messages;
+  if (first?.role === "system") {
+    return [{ role: "system" as const, content: `${SCOPE_RULE}\n\n${first.content}` }, ...rest];
+  }
+  return [{ role: "system" as const, content: SCOPE_RULE }, ...messages];
+}
+
 function upstreamError(status: number): CloudChatResult {
   if (status === 429)
     return {
@@ -95,7 +108,7 @@ export async function streamCloudChat(
       },
       body: JSON.stringify({
         model: config.model,
-        messages: req.messages,
+        messages: withScopeGuard(req.messages),
         stream: true,
         temperature: req.temperature ?? 0.6,
         max_tokens: req.maxTokens ?? 512,

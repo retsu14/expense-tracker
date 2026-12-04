@@ -41,7 +41,8 @@ Plan: `C:\Users\Glophics\.claude\plans\calm-floating-unicorn.md` (sections A–E
 - AI (models kept, Ollama removed, free cloud added): `docs/2026-12-04/ai-on-device-cloud/README.md`
 - Bugs E1–E14: `docs/2026-12-04/bug-sweep/README.md`
 - Second pass (debt stays settled after trash, purged payment counts again, lenient dates, cloud AI 403 behind a proxy): same README "Follow-ups" + `ai-on-device-cloud/README.md` "Follow-up".
-- Full CI set passes: typecheck, lint, `format:check`, `npm test` (19 files, 132 tests), `drizzle-kit check`, `npm run build` (DATABASE_URL overridden to a dead local address).
+- Ask Oink stays on money topics (prompt rule + per-turn reminder + instant decline + server-side rule on cloud) and opens at the newest message: `docs/2026-12-04/ai-chat-scope-scroll/README.md`.
+- Full CI set passes (last run after the chat fix: 136 tests): typecheck, lint, `format:check`, `npm test` (19 files, 132 tests), `drizzle-kit check`, `npm run build` (DATABASE_URL overridden to a dead local address).
 
 ## 6. Decisions + approvals
 
@@ -81,6 +82,7 @@ None (no DB touched).
 - No real cloud AI call.
 - Real iPhone/Android keyboard behaviour.
 - The three SQL changes (debt `paidSql`, `softDelete`, purge deleting `debt_payments`) are checked by typecheck + build only.
+- Ask Oink scroll-on-open and off-topic declines in a real browser/model.
 - Cloud AI behind the real production proxy (needs `Host`/`X-Forwarded-Host` forwarded).
 
 ## 12. Read order
